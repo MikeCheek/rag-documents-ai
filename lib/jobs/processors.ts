@@ -5,7 +5,7 @@ import { currentEmbeddingModel, generateEmbeddings } from "@/lib/rag/embeddings"
 import { computeCentroid } from "@/lib/rag/clustering";
 import { detectLanguage } from "@/lib/rag/language";
 import { ocrPdfPages, pagesNeedingOcr } from "@/lib/rag/ocr";
-import { enqueueJob, saveJobProgress, touchJob, type Job } from "./queue";
+import { enqueueJob, JobDeferred, saveJobProgress, touchJob, type Job } from "./queue";
 import { summarizeDocument } from "@/lib/rag/document-summary";
 
 const EMBED_BATCH = 16;
@@ -123,12 +123,33 @@ export async function processSummarizeJob(job: Job) {
   try {
     await summarizeDocument(job.documentId);
   } catch (err) {
+    // The model being stopped, restarting or overloaded says nothing about
+    // the document: try again shortly instead of giving up for a day.
+    if (isModelUnavailable(err)) {
+      throw new JobDeferred(`Model unavailable: ${err instanceof Error ? err.message : String(err)}`);
+    }
     console.error(`Couldn't summarize document ${job.documentId}:`, err);
     await getDb()
       .update(documentsTable)
       .set({ summaryAttemptedAt: new Date() })
       .where(eq(documentsTable.id, job.documentId));
   }
+}
+
+/**
+ * Whether an LLM call failed because the server can't take requests right
+ * now, rather than because of the request: connection refused or reset,
+ * a timeout, Local AI Lab's 409 "Start the language model first", rate
+ * limits and gateway errors.
+ */
+export function isModelUnavailable(err: unknown): boolean {
+  const e = err as { status?: number; code?: string; cause?: { code?: string }; name?: string; message?: string };
+  if (typeof e?.status === "number") return [408, 409, 425, 429, 500, 502, 503, 504].includes(e.status);
+  const code = e?.code ?? e?.cause?.code;
+  if (code && ["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET"].includes(code)) {
+    return true;
+  }
+  return /APIConnection(Timeout)?Error/.test(e?.name ?? "") || /fetch failed|socket hang up/i.test(e?.message ?? "");
 }
 
 /**

@@ -124,6 +124,29 @@ export async function failJob(job: Job, error: string): Promise<boolean> {
   return retry;
 }
 
+/**
+ * Thrown by a job that can't run yet through no fault of its own (the
+ * model server is stopped or restarting). The job goes back in the queue
+ * without using up an attempt; see deferJob.
+ */
+export class JobDeferred extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = "JobDeferred";
+  }
+}
+
+/**
+ * Re-queues a job to run again after one retry delay (30 s by default),
+ * keeping its attempt count at 1 so waiting never makes it fail.
+ */
+export async function deferJob(job: Job, reason: string): Promise<void> {
+  await getDb()
+    .update(jobsTable)
+    .set({ status: "queued", attempts: 1, lastError: reason, lockedAt: null, updatedAt: new Date() })
+    .where(eq(jobsTable.id, job.id));
+}
+
 /** Puts a document's most recent failed job back in the queue. */
 export async function retryDocumentJob(documentId: string): Promise<boolean> {
   const db = getDb();

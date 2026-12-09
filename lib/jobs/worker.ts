@@ -5,7 +5,9 @@ import { currentEmbeddingModel, LEGACY_EMBEDDING_MODEL } from "@/lib/rag/embeddi
 import {
   claimNextJob,
   completeJob,
+  deferJob,
   documentsWithActiveJobs,
+  JobDeferred,
   enqueueJob,
   failJob,
   type Job,
@@ -39,6 +41,10 @@ export async function runNextJob(): Promise<boolean> {
     await processJob(job);
     await completeJob(job.id);
   } catch (err) {
+    if (err instanceof JobDeferred) {
+      await deferJob(job, err.message);
+      return true;
+    }
     const message = describeError(err, "Processing failed");
     console.error(`Job ${job.id} (${job.type}) failed, attempt ${job.attempts}:`, err);
     const willRetry = await failJob(job, message);

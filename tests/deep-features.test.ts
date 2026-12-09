@@ -140,3 +140,19 @@ describe("draft review", () => {
     expect(gatherEvidence(sources, [{ type: "tool_result", name: "x", success: true, result: "y".repeat(5_000) }] as any, 1_000).length).toBeLessThanOrEqual(1_000);
   });
 });
+
+describe("summary jobs while the model is unavailable", async () => {
+  vi.doMock("@/lib/rag/embeddings", () => ({ currentEmbeddingModel: () => "m", generateEmbeddings: vi.fn() }));
+  vi.doMock("@/lib/rag/ocr", () => ({ ocrPdfPages: vi.fn(), pagesNeedingOcr: vi.fn() }));
+  const { isModelUnavailable } = await import("@/lib/jobs/processors");
+
+  it("tells a stopped or overloaded server apart from a bad request", () => {
+    expect(isModelUnavailable({ status: 409, message: "Start the language model first" })).toBe(true);
+    expect(isModelUnavailable({ status: 503 })).toBe(true);
+    expect(isModelUnavailable({ status: 429 })).toBe(true);
+    expect(isModelUnavailable(Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }))).toBe(true);
+    expect(isModelUnavailable({ name: "APIConnectionError", message: "Connection error." })).toBe(true);
+    expect(isModelUnavailable({ status: 400, message: "context too long" })).toBe(false);
+    expect(isModelUnavailable(new Error("Document has no text"))).toBe(false);
+  });
+});
