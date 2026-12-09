@@ -66,8 +66,38 @@ TOPICS: 4–8 key topics, names or terms from it, comma-separated.`;
 export function parseSummaryReply(reply: string): { summary: string; topics: string | null } {
   const text = stripThink(reply).replace(/\*\*/g, "");
   const summary = text.match(/SUMMARY:\s*([\s\S]*?)(?:\n\s*TOPICS:|$)/i)?.[1]?.trim();
-  const topics = text.match(/TOPICS:\s*([\s\S]*)$/i)?.[1]?.trim().replace(/\s*,?\s*\n\s*/g, ", ").replace(/\.$/, "");
-  return { summary: (summary || text).slice(0, 1_200).trim(), topics: topics ? topics.slice(0, 400) : null };
+  const topics = text.match(/TOPICS:\s*([\s\S]*)$/i)?.[1] ?? null;
+  return tidySummary(summary || text, topics);
+}
+
+const MAX_SENTENCES = 3;
+const MAX_TOPICS = 8;
+
+/**
+ * Holds the entry to the format the prompt asks for, whatever the model
+ * sent: small local models write five sentences and twenty-odd topics.
+ * Keeps the first 3 sentences and the first 8 distinct topics.
+ */
+export function tidySummary(summary: string, topics: string | null): { summary: string; topics: string | null } {
+  // A sentence ends at . ! ? followed by a space and a capital letter or
+  // quote, so "e.g. the", "Fig. 3" and decimals don't split, nor do common
+  // abbreviations before a name ("Dr. Rossi", "et al. Smith").
+  const sentences = summary
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(/(?<!\b(?:Fig|Figs|Dr|Mr|Mrs|Ms|Prof|al|vs|No|Vol|Eq|Sec|Ch|St|Inc|Ltd|Co|Jr|Sr)\.)(?<=[.!?])\s+(?=["“'(\p{Lu}])/u);
+  const kept = sentences.slice(0, MAX_SENTENCES).join(" ").slice(0, 1_200).trim();
+
+  const seen = new Set<string>();
+  const list: string[] = [];
+  for (const raw of (topics ?? "").split(/[,;\n]/)) {
+    const topic = raw.replace(/^[\s\-*•\d.)]+/, "").replace(/[\s.]+$/, "").trim();
+    if (!topic || seen.has(topic.toLowerCase())) continue;
+    seen.add(topic.toLowerCase());
+    list.push(topic.slice(0, 60));
+    if (list.length === MAX_TOPICS) break;
+  }
+  return { summary: kept, topics: list.length ? list.join(", ") : null };
 }
 
 /** Writes and saves one document's summary. Throws on failure. */

@@ -9,7 +9,7 @@ vi.mock("@/lib/rag/usage", () => ({ logApiCall: vi.fn() }));
 const { stripThink, createThinkFilter, withReasoningContentAsReasoning } = await import("@/lib/rag/think");
 const { termCoverage, scoreVerdict, parseGrade, verdictInstruction } = await import("@/lib/rag/sufficiency");
 const { isOverviewQuestion } = await import("@/lib/rag/shelf-lookup");
-const { sampleForSummary, parseSummaryReply } = await import("@/lib/rag/document-summary");
+const { sampleForSummary, parseSummaryReply, tidySummary } = await import("@/lib/rag/document-summary");
 const { parseReview, gatherEvidence } = await import("@/lib/agent/loop");
 
 describe("think tags", () => {
@@ -105,6 +105,17 @@ describe("document summaries", () => {
       topics: "revenue, costs",
     });
     expect(parseSummaryReply("Just a sentence.")).toEqual({ summary: "Just a sentence.", topics: null });
+  });
+
+  it("keeps 3 sentences and 8 distinct topics, whatever the model sent", () => {
+    const summary =
+      "A research article from 2025. It uses e.g. the ESP32 at 3.3 V. Fig. 2 shows the board. It also has a GUI. It was validated.";
+    const topics = "PPG, HRV, ESP32, ppg, GUI, RMSSD, SDNN, ECG, SCG, BCG, wearables,\n- pulse oximetry.";
+    const tidy = tidySummary(summary, topics);
+    expect(tidy.summary).toBe("A research article from 2025. It uses e.g. the ESP32 at 3.3 V. Fig. 2 shows the board.");
+    expect(tidy.topics).toBe("PPG, HRV, ESP32, GUI, RMSSD, SDNN, ECG, SCG");
+    expect(tidySummary(tidy.summary, tidy.topics)).toEqual(tidy);
+    expect(tidySummary("Short.", " , ")).toEqual({ summary: "Short.", topics: null });
   });
 });
 

@@ -11,6 +11,7 @@ import {
   type Job,
 } from "./queue";
 import { processIngestJob, processReembedJob, processSummarizeJob } from "./processors";
+import { tidySummary } from "@/lib/rag/document-summary";
 
 // The background worker: one loop per server process, started from
 // instrumentation.ts when the Next.js server boots (or standalone with
@@ -118,6 +119,24 @@ export async function reconcileDocuments() {
     queuedSummaries++;
   }
   if (queuedSummaries) console.log(`Queued ${queuedSummaries} document(s) for a summary.`);
+
+  // Summaries saved before tidySummary held them to 3 sentences and 8
+  // topics: tidied in place, once (a tidy entry is left unchanged).
+  const summarized = await db
+    .select({ id: documentsTable.id, summary: documentsTable.summary, topics: documentsTable.summaryTopics })
+    .from(documentsTable)
+    .where(sql`${documentsTable.summary} is not null`);
+  let tidied = 0;
+  for (const doc of summarized) {
+    const next = tidySummary(doc.summary!, doc.topics);
+    if (next.summary === doc.summary && next.topics === doc.topics) continue;
+    await db
+      .update(documentsTable)
+      .set({ summary: next.summary, summaryTopics: next.topics })
+      .where(eq(documentsTable.id, doc.id));
+    tidied++;
+  }
+  if (tidied) console.log(`Tidied ${tidied} document summar${tidied === 1 ? "y" : "ies"}.`);
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
