@@ -65,7 +65,21 @@ export type WebImportResult = {
   alreadyOnShelf: boolean;
 };
 
-export async function importWebDocument(rawUrl: string, hintTitle?: string | null): Promise<WebImportResult> {
+export type WebImportOptions = {
+  /** A title to name the document by, e.g. the search result's. */
+  hintTitle?: string | null;
+  /**
+   * The URL is a PDF found behind a web result (lib/web/pdf-link.ts). If
+   * it turns out not to be one (a login page, a viewer), the import fails
+   * instead of quietly saving that page.
+   */
+  expectPdf?: boolean;
+};
+
+export async function importWebDocument(
+  rawUrl: string,
+  { hintTitle = null, expectPdf = false }: WebImportOptions = {}
+): Promise<WebImportResult> {
   let sourceUrl: string;
   try {
     sourceUrl = normalizeSourceUrl(rawUrl.trim());
@@ -103,6 +117,14 @@ export async function importWebDocument(rawUrl: string, hintTitle?: string | nul
   const finalUrl = new URL(response.finalUrl);
   const isHtml = looksLikeHtml(response.contentType, response.body);
   const fileExt = isHtml ? null : extensionFor(response.contentType, finalUrl);
+
+  if (expectPdf && fileExt !== "pdf") {
+    throw new WebImportError(
+      isHtml
+        ? "The PDF link opened a web page instead of the PDF: the site may need a login, or only shows it in its own viewer."
+        : "The PDF link didn't return a PDF."
+    );
+  }
 
   if (!isHtml && !fileExt) {
     throw new WebImportError(

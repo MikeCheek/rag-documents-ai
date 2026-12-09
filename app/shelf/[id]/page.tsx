@@ -224,6 +224,18 @@ export default function DocumentReaderPage({ params }: { params: { id: string } 
                   </>
                 )}
               </p>
+              {document_.summary && (
+                <p className="mt-3 text-sm text-paper-300 leading-relaxed max-w-prose">{document_.summary}</p>
+              )}
+              {document_.summaryTopics && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {document_.summaryTopics.split(",").map((t) => t.trim()).filter(Boolean).map((t) => (
+                    <span key={t} className="rounded-full border border-ink-600 px-2 py-0.5 text-[11px] text-paper-400">
+                      {t}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
             {original && (
               <a

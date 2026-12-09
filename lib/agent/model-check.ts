@@ -51,6 +51,13 @@ function isFreeModel(model: OpenRouterModelInfo): boolean {
   return prompt === 0 && completion === 0;
 }
 
+function supportsReasoning(model: OpenRouterModelInfo): boolean {
+  return (
+    Array.isArray(model.supported_parameters) &&
+    (model.supported_parameters.includes("reasoning") || model.supported_parameters.includes("include_reasoning"))
+  );
+}
+
 function supportsTools(model: OpenRouterModelInfo): boolean {
   return Array.isArray(model.supported_parameters) && model.supported_parameters.includes("tools");
 }
@@ -99,7 +106,7 @@ export async function checkModelToolSupport(modelId: string): Promise<ModelToolC
           .slice(0, 5)
           .map((m) => m.id);
 
-    return { modelId, isAutoRouter: false, supportsTools: ok, suggestions };
+    return { modelId, isAutoRouter: false, supportsTools: ok, supportsReasoning: supportsReasoning(match), suggestions };
   } catch {
     return { modelId, isAutoRouter, supportsTools: null, suggestions: [] };
   }

@@ -34,6 +34,10 @@ export const documentsTable = pgTable("documents", {
   embeddingModel: text("embedding_model"),
   // Set when the document was added from a web page ("Add to shelf").
   sourceUrl: text("source_url"),
+  // Catalogue entry written after indexing (lib/rag/document-summary.ts).
+  summary: text("summary"),
+  summaryTopics: text("summary_topics"), // comma-separated
+  summaryAttemptedAt: timestamp("summary_attempted_at"),
   // While not ready: what the background worker is doing, and how far.
   stage: text("stage"), // queued | ocr | embedding | reembedding
   progressDone: integer("progress_done").notNull().default(0),
@@ -165,6 +169,7 @@ export const chatMessagesTable = pgTable(
     documentScope: jsonb("document_scope"), // [{ id, name }] | null — "Search in" on user messages
     agentOptions: jsonb("agent_options"), // { deepThinking: boolean; deepResearch: boolean } — agent mode
     webSources: jsonb("web_sources"), // WebSource[] | null — web pages found/read in agent mode
+    retrievalCheck: jsonb("retrieval_check"), // RetrievalCheck | null — RAG mode, lib/rag/sufficiency.ts
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => ({

@@ -24,6 +24,8 @@ export async function GET() {
         progressDone: documentsTable.progressDone,
         progressTotal: documentsTable.progressTotal,
         sourceUrl: documentsTable.sourceUrl,
+        summary: documentsTable.summary,
+        summaryTopics: documentsTable.summaryTopics,
         createdAt: documentsTable.createdAt,
       })
       .from(documentsTable)

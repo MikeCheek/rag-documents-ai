@@ -8,7 +8,9 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
 /**
- * "Add to shelf" for a web source: { url, title? } -> { document, alreadyOnShelf }.
+ * "Add to shelf" for a web source: { url, title?, expectPdf? } -> { document, alreadyOnShelf }.
+ * For a result with a PDF behind it, the client sends the PDF's URL and
+ * expectPdf, so the PDF is added rather than the page.
  * The download and text extraction happen here; chunking and embedding run
  * in the background worker, as for an upload, and the Shelf shows progress.
  */
@@ -22,9 +24,10 @@ export async function POST(req: NextRequest) {
   const url = typeof body?.url === "string" ? body.url : "";
   if (!url) return NextResponse.json({ error: "url is required" }, { status: 400 });
   const title = typeof body?.title === "string" ? body.title.slice(0, 300) : null;
+  const expectPdf = body?.expectPdf === true;
 
   try {
-    const { document, alreadyOnShelf } = await importWebDocument(url, title);
+    const { document, alreadyOnShelf } = await importWebDocument(url, { hintTitle: title, expectPdf });
     return NextResponse.json({ document: serializeDocument(document), alreadyOnShelf });
   } catch (err) {
     if (err instanceof WebImportError) {

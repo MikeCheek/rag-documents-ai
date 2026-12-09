@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getDb, documentsTable } from "@/db";
 import { describeError } from "@/lib/db-errors";
 import { currentEmbeddingModel, LEGACY_EMBEDDING_MODEL } from "@/lib/rag/embeddings";
@@ -10,7 +10,7 @@ import {
   failJob,
   type Job,
 } from "./queue";
-import { processIngestJob, processReembedJob } from "./processors";
+import { processIngestJob, processReembedJob, processSummarizeJob } from "./processors";
 
 // The background worker: one loop per server process, started from
 // instrumentation.ts when the Next.js server boots (or standalone with
@@ -25,6 +25,7 @@ const ERROR_BACKOFF_MS = 10_000;
 export async function processJob(job: Job) {
   if (job.type === "ingest") return processIngestJob(job);
   if (job.type === "reembed") return processReembedJob(job);
+  if (job.type === "summarize") return processSummarizeJob(job);
   throw new Error(`Unknown job type: ${job.type}`);
 }
 
@@ -96,6 +97,27 @@ export async function reconcileDocuments() {
   }
 
   if (stale.length) console.log(`Queued ${stale.length} document(s) for re-embedding with ${model}.`);
+
+  // Documents from before summaries existed, or whose summary failed more
+  // than a day ago (no API key then, model down): queued one job each.
+  // The queue runs one job at a time, so this never floods the model.
+  const unsummarized = await db
+    .select({ id: documentsTable.id })
+    .from(documentsTable)
+    .where(
+      and(
+        eq(documentsTable.status, "ready"),
+        isNull(documentsTable.summary),
+        sql`(${documentsTable.summaryAttemptedAt} is null or ${documentsTable.summaryAttemptedAt} < now() - interval '1 day')`
+      )
+    );
+  let queuedSummaries = 0;
+  for (const { id } of unsummarized) {
+    if (active.has(id) || stale.some((s) => s.id === id)) continue;
+    await enqueueJob({ type: "summarize", documentId: id });
+    queuedSummaries++;
+  }
+  if (queuedSummaries) console.log(`Queued ${queuedSummaries} document(s) for a summary.`);
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

@@ -11,6 +11,7 @@ export type StreamEvent =
   | { type: "agent_step"; step: unknown }
   | { type: "web_sources"; webSources: unknown[] }
   | { type: "reasoning"; text: string }
+  | { type: "retrieval_check"; retrievalCheck: unknown }
   | { type: "usage"; apiCallCount: number; durationMs: number }
   | { type: "document"; document: unknown }
   | { type: "chat"; chat: unknown }

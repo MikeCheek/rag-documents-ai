@@ -45,6 +45,19 @@ export async function retrieveChunks(
   query: string,
   options: RetrieveOptions = {}
 ): Promise<RetrievedChunk[]> {
+  return (await retrieveChunksDetailed(query, options)).chunks;
+}
+
+/**
+ * retrieveChunks, also saying which chunks the keyword half found: a
+ * keyword hit means the chunk shares actual terms with the question,
+ * a stronger signal than an embedding's similarity, which stays fairly
+ * high even for unrelated text. Used by the agent's Shelf check.
+ */
+export async function retrieveChunksDetailed(
+  query: string,
+  options: RetrieveOptions = {}
+): Promise<{ chunks: RetrievedChunk[]; keywordChunkIds: Set<number> }> {
   const { limit = 12, minSimilarity = 0.25, keywordQuery = query } = options;
   const documentIds = options.documentIds?.length ? options.documentIds : undefined;
 
@@ -54,12 +67,14 @@ export async function retrieveChunks(
     vectorSearch(queryEmbedding, limit, minSimilarity, documentIds),
     keywordSearch(keywordQuery, queryEmbedding, limit, documentIds),
   ]);
+  const keywordChunkIds = new Set(keywordHits.map((c) => c.chunkId));
 
-  if (keywordHits.length === 0) return vectorHits;
+  if (keywordHits.length === 0) return { chunks: vectorHits, keywordChunkIds };
 
-  return reciprocalRankFusion([vectorHits, keywordHits], (c) => c.chunkId)
+  const chunks = reciprocalRankFusion([vectorHits, keywordHits], (c) => c.chunkId)
     .slice(0, limit)
     .map(({ item }) => item);
+  return { chunks, keywordChunkIds };
 }
 
 function inScope(documentIds: string[] | undefined) {

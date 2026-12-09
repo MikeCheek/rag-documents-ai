@@ -15,6 +15,8 @@ export function serializeDocument(doc: any): DocumentRecord {
     progressDone: doc.progressDone,
     progressTotal: doc.progressTotal,
     sourceUrl: doc.sourceUrl ?? null,
+    summary: doc.summary ?? null,
+    summaryTopics: doc.summaryTopics ?? null,
     createdAt: doc.createdAt,
   };
 }

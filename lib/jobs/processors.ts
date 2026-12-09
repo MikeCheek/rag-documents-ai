@@ -5,7 +5,8 @@ import { currentEmbeddingModel, generateEmbeddings } from "@/lib/rag/embeddings"
 import { computeCentroid } from "@/lib/rag/clustering";
 import { detectLanguage } from "@/lib/rag/language";
 import { ocrPdfPages, pagesNeedingOcr } from "@/lib/rag/ocr";
-import { saveJobProgress, touchJob, type Job } from "./queue";
+import { enqueueJob, saveJobProgress, touchJob, type Job } from "./queue";
+import { summarizeDocument } from "@/lib/rag/document-summary";
 
 const EMBED_BATCH = 16;
 
@@ -107,6 +108,27 @@ export async function processIngestJob(job: Job) {
       })
       .where(eq(documentsTable.id, job.documentId));
   });
+
+  // The catalogue entry is written next, as its own job: the document is
+  // already usable, and a summary failure mustn't undo that.
+  await enqueueJob({ type: "summarize", documentId: job.documentId });
+}
+
+/**
+ * Writes a document's summary (lib/rag/document-summary.ts). Never
+ * throws: the document is ready either way, and a failed job would mark
+ * it failed. A failure is recorded as an attempt, retried a day later.
+ */
+export async function processSummarizeJob(job: Job) {
+  try {
+    await summarizeDocument(job.documentId);
+  } catch (err) {
+    console.error(`Couldn't summarize document ${job.documentId}:`, err);
+    await getDb()
+      .update(documentsTable)
+      .set({ summaryAttemptedAt: new Date() })
+      .where(eq(documentsTable.id, job.documentId));
+  }
 }
 
 /**

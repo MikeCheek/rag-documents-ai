@@ -125,6 +125,15 @@ export function DocumentTile({
         </a>
       )}
 
+      {doc.status === "ready" && doc.summary && (
+        <p
+          className="mb-2 text-xs text-paper-300/90 leading-snug line-clamp-3"
+          title={doc.summaryTopics ? `${doc.summary}\n\nTopics: ${doc.summaryTopics}` : doc.summary}
+        >
+          {doc.summary}
+        </p>
+      )}
+
       <p className="text-xs text-paper-400 mt-auto line-clamp-2">
         {doc.status === "ready" &&
           `${doc.chunkCount} passages, ${formatBytes(doc.charCount)}${

@@ -1,7 +1,8 @@
-import { streamText, tool, jsonSchema, stepCountIs } from "ai";
+import { generateText, streamText, tool, jsonSchema, stepCountIs } from "ai";
 import { getDb, toolCallLogTable } from "@/db";
 import { getAgentModel } from "@/lib/rag/clients";
 import { answerReserveTokens, contextLimitsFor, estimateTokens } from "@/lib/rag/context-budget";
+import { shelfLookup, type ShelfLookup } from "@/lib/rag/shelf-lookup";
 import { logApiCall } from "@/lib/rag/usage";
 import type { TimingCollector } from "@/lib/rag/timing";
 import type { RerankResultMethod } from "@/lib/rag/rerank";
@@ -67,6 +68,12 @@ export type AgentLoopResult = {
   llmCallCount: number;
   /** Tokens sent in the turn's largest request, as reported by OpenRouter. */
   promptTokens: number | null;
+  /**
+   * How Deep thinking actually thought: "native" when the model reasoned
+   * on its own, "review" when it didn't and the draft was reviewed
+   * instead, null when Deep thinking was off.
+   */
+  thinking: "native" | "review" | null;
 };
 
 type ToolOutcome = {
@@ -112,6 +119,7 @@ class SourceRegistry {
         ...source,
         title: source.read ? source.title : prev.title || source.title,
         read: prev.read || source.read,
+        pdfUrl: source.pdfUrl ?? prev.pdfUrl,
       };
     }
   }
@@ -174,6 +182,17 @@ export function capToolResult(result: unknown, maxChars: number): unknown {
     }
   }
   return { truncated: true, note, text: json.slice(0, Math.max(200, maxChars - 120)) };
+}
+
+/** The Shelf check, as the user sees it in the Thinking panel. */
+function describeLookup(lookup: ShelfLookup): string {
+  if (lookup.documentCount === 0) return "Checked the Shelf first: there are no searchable documents.";
+  if (lookup.matches.length === 0) return "Checked the Shelf first: nothing in the documents resembles the question.";
+  const names = lookup.matches
+    .map((m) => `**${m.name}**${m.keywordMatch ? " (shares key terms)" : ""}`)
+    .join(", ");
+  const weak = lookup.matches.some((m) => m.keywordMatch) ? "" : " None shares key terms with the question, so they may not cover it.";
+  return `Checked the Shelf first. Closest documents: ${names}.${weak}`;
 }
 
 const OMITTED_RESULT =
@@ -298,9 +317,27 @@ async function runAgentTurn(
     : deepThinking
       ? DEEP_THINKING_PROMPT
       : "";
-  const systemPrompt = summary
-    ? `${AGENT_SYSTEM_PROMPT}${scopeSection}\n\n${memorySection}\n\nEarlier conversation summary, for context:\n${summary}${deepInstructions ? `\n\n${deepInstructions}` : ""}`
-    : `${AGENT_SYSTEM_PROMPT}${scopeSection}\n\n${memorySection}${deepInstructions ? `\n\n${deepInstructions}` : ""}`;
+  // A quick local search of the Shelf before the first step, so the agent
+  // knows whether the documents are worth searching (lib/rag/shelf-lookup).
+  // Best-effort: without it the agent just decides as it did before.
+  const small = limits.windowTokens < 12_000;
+  const lookup: ShelfLookup | null = await shelfLookup(query, {
+    documentIds: options.documentIds,
+    maxDocuments: small ? 3 : 4,
+    compact: small,
+  }).catch((err) => {
+    console.error("Shelf check failed:", err);
+    return null;
+  });
+  const systemPrompt = [
+    `${AGENT_SYSTEM_PROMPT}${scopeSection}`,
+    lookup?.text,
+    memorySection,
+    summary ? `Earlier conversation summary, for context:\n${summary}` : null,
+    deepInstructions || null,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
   const steps: AgentStep[] = [];
   // Shown in the Thinking panel and saved with the message.
@@ -309,6 +346,11 @@ async function runAgentTurn(
       type: "message",
       content: `Couldn't connect to MCP server "${failure.server}", so its tools aren't available this turn: ${failure.error}`,
     };
+    steps.push(step);
+    callbacks.onStep(step);
+  }
+  if (lookup) {
+    const step: AgentStep = { type: "message", content: describeLookup(lookup) };
     steps.push(step);
     callbacks.onStep(step);
   }
@@ -595,6 +637,9 @@ async function runAgentTurn(
   // answer, and tool calls already completed stay in `steps`, the same as
   // a stopped RAG answer keeps the tokens it already streamed.
   let streamedThisRound = false;
+  // Whether the model produced any reasoning this turn: Deep thinking with
+  // a model that doesn't reason on its own gets a review pass instead.
+  let sawReasoning = false;
   let roundText = "";
   try {
     for await (const part of result.fullStream) {
@@ -611,6 +656,7 @@ async function runAgentTurn(
         // Shown live under "Thinking", kept as a step, never part of the answer.
         if (!reasoningBuffer) callbacks.onStage("reasoning");
         reasoningBuffer += part.text;
+        if (part.text.trim()) sawReasoning = true;
         callbacks.onReasoning?.(part.text);
       } else if (part.type === "finish-step") {
         if (part.finishReason === "tool-calls" && streamedThisRound) {
@@ -641,6 +687,7 @@ async function runAgentTurn(
       rerankMethod,
       llmCallCount: completedRounds,
       promptTokens: null,
+      thinking: deepThinking ? (sawReasoning ? "native" : null) : null,
     };
   }
 
@@ -659,10 +706,51 @@ async function runAgentTurn(
 
   const lastStep = resultSteps[resultSteps.length - 1];
   const finishedWithAnswer = !!text.trim() && !(lastStep?.toolCalls?.length > 0);
-  const finalContent = finishedWithAnswer ? text : "I wasn't able to finish within the step limit.";
+  let finalContent = finishedWithAnswer ? text : "I wasn't able to finish within the step limit.";
   if (!finishedWithAnswer) {
     callbacks.onTokenReset();
     callbacks.onToken(finalContent);
+  }
+
+  // Deep thinking with a model that doesn't reason on its own: instead of
+  // pretending, review the draft against the evidence gathered and revise
+  // it (one extra call). A reasoning model already did this in its head.
+  let thinking: AgentLoopResult["thinking"] = deepThinking ? (sawReasoning ? "native" : null) : null;
+  let reviewCalls = 0;
+  if (deepThinking && !sawReasoning && finishedWithAnswer && !options.abortSignal?.aborted) {
+    callbacks.onStage("reviewing", "checking the draft against the sources");
+    try {
+      if (!settings.localLlm) await openrouterLimiter.waitForSlot(settings.openrouterPerMinuteCap);
+      const evidenceChars = Math.max(
+        2_000,
+        Math.floor((requestLimitTokens - estimateTokens(finalContent) * 2 - 900) * 3.5)
+      );
+      const review = await generateText({
+        model: getAgentModel(settings),
+        system: REVIEW_PROMPT,
+        prompt: reviewRequest(query, finalContent, gatherEvidence(sourceRegistry.getAll(), steps, evidenceChars)),
+        temperature: 0.2,
+        abortSignal: options.abortSignal,
+      });
+      reviewCalls = 1;
+      logApiCall(settings.localLlm ? "local" : "openrouter", "review", { tokensUsed: review.usage?.totalTokens });
+      const parsed = parseReview(review.text);
+      thinking = "review";
+      const reviewStep: AgentStep = {
+        type: "reasoning",
+        content: `Reviewed the draft against the sources (this model doesn't reason on its own).\n\n${parsed.review || "No problems found."}`,
+      };
+      steps.push(reviewStep);
+      callbacks.onStep(reviewStep);
+      if (parsed.answer) {
+        finalContent = parsed.answer;
+        callbacks.onTokenReset();
+        callbacks.onToken(finalContent);
+      }
+    } catch (err) {
+      if (options.abortSignal?.aborted) throw err;
+      console.error("Draft review failed; keeping the draft:", err);
+    }
   }
 
   // The turn's "total" timing row is recorded by the caller, which times
@@ -677,7 +765,58 @@ async function runAgentTurn(
     sources: sourceRegistry.getAll(),
     webSources: sourceRegistry.getWebSources(),
     rerankMethod,
-    llmCallCount: resultSteps.length,
+    llmCallCount: resultSteps.length + reviewCalls,
     promptTokens,
+    thinking,
   };
+}
+
+const REVIEW_PROMPT = `You review a draft answer before the user sees it, the way a careful expert checks their own work.
+
+Check the draft against the question and the evidence:
+- Does it answer what was actually asked, completely?
+- Is every factual claim supported by the evidence? Pay special attention to numbers, dates and names.
+- Does each [n] citation point to a passage that really says what the sentence claims?
+- Are there errors in reasoning or calculation, or contradictions?
+
+Reply in exactly this format:
+<review>
+A short list of the problems you found, or "No problems found."
+</review>
+<answer>
+The corrected answer in full, in the draft's language and format, keeping its [n] citations and markdown links. If the draft needs no changes, write only: NO_CHANGES
+</answer>`;
+
+function reviewRequest(question: string, draft: string, evidence: string): string {
+  return `Question:\n${question}\n\nEvidence gathered while answering:\n${evidence || "(none: the draft was written without using any tools)"}\n\nDraft answer:\n${draft}`;
+}
+
+/**
+ * The evidence the draft was written from: the numbered document passages
+ * (so citations can be checked) and other tool results, within maxChars.
+ */
+export function gatherEvidence(sources: Source[], steps: AgentStep[], maxChars: number): string {
+  const parts: string[] = sources.map((s, i) => `[${i + 1}] (from "${s.documentName}")\n${s.content}`);
+  for (const step of steps) {
+    if (step.type !== "tool_result" || !step.success || step.name === "search_documents") continue;
+    parts.push(`Result of ${step.name}:\n${step.result}`);
+  }
+  let out = "";
+  for (const part of parts) {
+    if (out.length + part.length + 2 > maxChars) {
+      const room = maxChars - out.length - 2;
+      if (room > 200) out += `${part.slice(0, room)}…\n\n`;
+      break;
+    }
+    out += `${part}\n\n`;
+  }
+  return out.trim();
+}
+
+/** Splits the review reply. `answer` is null when the draft stands as is. */
+export function parseReview(text: string): { review: string; answer: string | null } {
+  const review = text.match(/<review>([\s\S]*?)<\/review>/i)?.[1]?.trim() ?? "";
+  const rawAnswer = text.match(/<answer>([\s\S]*?)(?:<\/answer>|$)/i)?.[1]?.trim() ?? "";
+  const answer = !rawAnswer || /^NO_CHANGES\.?$/i.test(rawAnswer) ? null : rawAnswer;
+  return { review, answer };
 }

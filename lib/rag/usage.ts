@@ -9,7 +9,16 @@ import { getSettings } from "./settings";
  */
 export async function logApiCall(
   provider: "openrouter" | "cohere" | "local",
-  purpose: "optimize_query" | "chat_completion" | "rerank" | "embedding" | "compaction" | "agent_step",
+  purpose:
+    | "optimize_query"
+    | "chat_completion"
+    | "rerank"
+    | "embedding"
+    | "compaction"
+    | "agent_step"
+    | "summary"
+    | "retrieval_check"
+    | "review",
   options: { count?: number; tokensUsed?: number } = {}
 ) {
   try {

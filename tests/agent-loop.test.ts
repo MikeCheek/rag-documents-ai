@@ -11,6 +11,11 @@ vi.mock("@/db", () => ({ getDb: () => ({ insert: () => ({ values: async () => {}
 vi.mock("@/lib/rag/clients", () => ({ getAgentModel: () => model.current }));
 // The model's window comes from OpenRouter's catalogue: unknown here, so the default.
 vi.mock("@/lib/agent/model-check", () => ({ getContextWindow: async () => null }));
+// The Shelf check would load the embedding model and query the database.
+const shelf = { text: null as string | null };
+vi.mock("@/lib/rag/shelf-lookup", () => ({
+  shelfLookup: async () => (shelf.text ? { documentCount: 1, matches: [], text: shelf.text } : null),
+}));
 vi.mock("@/lib/rag/usage", () => ({ logApiCall: vi.fn(), incrementChunkUsage: vi.fn() }));
 vi.mock("@/lib/agent/memory", () => ({
   listMemories: async () => [],
@@ -101,6 +106,52 @@ describe("runAgentLoop", () => {
     mcpState.tools = [];
     mcpState.failures = [];
     mcpState.closed = 0;
+    shelf.text = null;
+  });
+
+  it("puts the Shelf check in the system prompt", async () => {
+    shelf.text = "Shelf check: \"Q3 Report\" looks relevant.";
+    model.current = new MockLanguageModelV4({ doStream: [round(text("t1", "Hi."), "stop")] });
+    const { cb } = callbacks();
+    await runAgentLoop("q3 revenue?", [], null, "chat", settings, cb, new TimingCollector());
+    const system = JSON.stringify((model.current as any).doStreamCalls[0].prompt[0]);
+    expect(system).toContain("Q3 Report");
+  });
+
+  it("reviews the draft in deep thinking when the model doesn't reason, and uses the revision", async () => {
+    model.current = new MockLanguageModelV4({
+      doStream: [round(text("t1", "Draft: 41."), "stop")],
+      doGenerate: async () => ({
+        content: [{ type: "text", text: "<review>The sum is wrong.</review>\n<answer>It is 42.</answer>" }],
+        finishReason: { unified: "stop", raw: "stop" },
+        usage,
+        warnings: [],
+      }),
+    });
+    const { cb, content, events } = callbacks();
+    const result = await runAgentLoop("6*7?", [], null, "chat", settings, cb, new TimingCollector(), { deepThinking: true });
+    expect(result.thinking).toBe("review");
+    expect(content()).toBe("It is 42.");
+    expect(result.finalContent).toBe("It is 42.");
+    expect(events).toContain("reset");
+    expect(result.steps.at(-1)).toMatchObject({ type: "reasoning" });
+    expect((result.steps.at(-1) as any).content).toContain("The sum is wrong.");
+  });
+
+  it("keeps the draft when the review finds nothing to change", async () => {
+    model.current = new MockLanguageModelV4({
+      doStream: [round(text("t1", "42."), "stop")],
+      doGenerate: async () => ({
+        content: [{ type: "text", text: "<review>Correct.</review><answer>NO_CHANGES</answer>" }],
+        finishReason: { unified: "stop", raw: "stop" },
+        usage,
+        warnings: [],
+      }),
+    });
+    const { cb, content } = callbacks();
+    const result = await runAgentLoop("6*7?", [], null, "chat", settings, cb, new TimingCollector(), { deepThinking: true });
+    expect(content()).toBe("42.");
+    expect(result.thinking).toBe("review");
   });
 
   it("offers MCP tools to the model, runs them, and closes the connection", async () => {
@@ -243,6 +294,8 @@ describe("runAgentLoop", () => {
     // Each round's reasoning lands before what that round did.
     expect(kinds).toEqual(["reasoning", "tool_call", "tool_result", "reasoning"]);
     expect(result.steps[0]).toEqual({ type: "reasoning", content: "Need to compute 6*7." });
+    // The model reasoned: no extra review pass.
+    expect(result.thinking).toBe("native");
   });
 
   it("reports deep research progress and tells the model its budget", async () => {

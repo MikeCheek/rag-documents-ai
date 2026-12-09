@@ -1,4 +1,5 @@
 import { getLlmClient } from "./clients";
+import { stripThink } from "./think";
 import type { AppSettings } from "@/types";
 import { logApiCall } from "./usage";
 
@@ -43,5 +44,5 @@ export async function getOptimizedQuery(
     tokensUsed: response.usage?.total_tokens,
   });
 
-  return response.choices[0]?.message?.content?.trim() || query;
+  return stripThink(response.choices[0]?.message?.content ?? "") || query;
 }

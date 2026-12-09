@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { BookmarkPlus, Check, ExternalLink, Globe, Loader2, X } from "lucide-react";
+import { BookmarkPlus, Check, ExternalLink, FileText, Globe, Loader2, X } from "lucide-react";
 import type { WebSource } from "@/types";
 import { cn } from "@/lib/utils";
 
@@ -46,8 +46,10 @@ export function WebSources({
   const shown = expanded ? ordered : ordered.slice(0, COLLAPSED_COUNT);
   const hidden = ordered.length - shown.length;
 
-  const onShelf = (url: string) => isOnShelf(url) || states[url]?.status === "added";
-  const readNotOnShelf = ordered.filter((s) => s.read && !onShelf(s.url));
+  // A result counts as on the Shelf when its page or its PDF is.
+  const onShelf = (source: WebSource) =>
+    isOnShelf(source.url) || (!!source.pdfUrl && isOnShelf(source.pdfUrl)) || states[source.url]?.status === "added";
+  const readNotOnShelf = ordered.filter((s) => s.read && !onShelf(s));
   const showPrompt = !streaming && !promptDismissed && readNotOnShelf.length > 0;
 
   async function add(source: WebSource) {
@@ -81,6 +83,7 @@ export function WebSources({
             The agent read {readNotOnShelf.length === 1 ? "a page" : `${readNotOnShelf.length} pages`} for this
             answer. Add {readNotOnShelf.length === 1 ? "it" : "them"} to your Shelf to ask about{" "}
             {readNotOnShelf.length === 1 ? "it" : "them"} later?
+            {readNotOnShelf.some((s) => s.pdfUrl) && " Where a page has a PDF, the PDF is added."}
           </p>
           <button
             type="button"
@@ -106,7 +109,8 @@ export function WebSources({
       <ul className="rounded-lg border border-ink-600 divide-y divide-ink-700/70 overflow-hidden">
         {shown.map((source) => {
           const state = states[source.url];
-          const added = onShelf(source.url);
+          const added = onShelf(source);
+          const hasPdf = !!source.pdfUrl;
           return (
             <li key={source.url} className="flex items-center gap-3 px-3 py-2 bg-ink-800/40 hover:bg-ink-800 transition-colors">
               <span className="flex items-center justify-center h-6 w-6 rounded-md bg-ink-700 text-[11px] font-mono uppercase text-paper-300 shrink-0">
@@ -130,6 +134,18 @@ export function WebSources({
                       read
                     </span>
                   )}
+                  {hasPdf && (
+                    <a
+                      href={source.pdfUrl!}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="shrink-0 flex items-center gap-0.5 rounded-full border border-rust-400/50 px-1.5 text-[10px] font-medium text-rust-400 hover:bg-rust-400/10 transition-colors"
+                      title={`Open the PDF: ${source.pdfUrl}`}
+                    >
+                      <FileText size={9} />
+                      PDF
+                    </a>
+                  )}
                   {state?.status === "error" && (
                     <span className="truncate text-rust-400" title={state.error}>
                       · {state.error}
@@ -152,14 +168,18 @@ export function WebSources({
                     "border-ink-600 text-paper-300 hover:border-brass-400/60 hover:text-brass-300",
                     "disabled:opacity-60 disabled:cursor-wait"
                   )}
-                  title="Download this page and add it to your Shelf"
+                  title={
+                    hasPdf
+                      ? "Download the PDF and add it to your Shelf"
+                      : "Download this page and add it to your Shelf"
+                  }
                 >
                   {state?.status === "adding" ? (
                     <Loader2 size={12} className="animate-spin" />
                   ) : (
                     <BookmarkPlus size={12} />
                   )}
-                  {state?.status === "error" ? "Retry" : "Add to shelf"}
+                  {state?.status === "error" ? "Retry" : hasPdf ? "Add PDF to shelf" : "Add to shelf"}
                 </button>
               )}
             </li>

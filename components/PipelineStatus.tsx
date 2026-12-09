@@ -8,6 +8,7 @@ const CHAT_STAGES = [
   { key: "optimizing", label: "Reading question" },
   { key: "retrieving", label: "Searching the shelf" },
   { key: "reranking", label: "Ranking passages" },
+  { key: "checking", label: "Checking passages" },
   { key: "generating", label: "Writing answer" },
 ];
 

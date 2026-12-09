@@ -16,6 +16,7 @@ import type {
   Source,
   StoredChatMessage,
   WebSource,
+  RetrievalCheck,
 } from "@/types";
 import { uid } from "@/lib/utils";
 import { toSpeakableText } from "@/lib/voice/speakable-text";
@@ -59,6 +60,7 @@ function storedToChatMessage(m: StoredChatMessage): ChatMessage {
     documentScope: m.documentScope ?? undefined,
     agentOptions: m.agentOptions ?? undefined,
     webSources: m.webSources ?? undefined,
+    retrievalCheck: m.retrievalCheck ?? undefined,
   };
 }
 
@@ -133,7 +135,12 @@ export function ChatView({
       const res = await fetch("/api/documents/from-url", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: source.url, title: source.title }),
+        // A result with a PDF behind it adds the PDF, not the page.
+        body: JSON.stringify(
+          source.pdfUrl
+            ? { url: source.pdfUrl, title: source.title, expectPdf: true }
+            : { url: source.url, title: source.title }
+        ),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) return { ok: false, error: json?.error ?? "Couldn't add this page." };
@@ -359,6 +366,8 @@ export function ChatView({
                 m.id === assistantId ? { ...m, liveReasoning: (m.liveReasoning ?? "") + event.text } : m
               )
             );
+          } else if (event.type === "retrieval_check") {
+            update({ retrievalCheck: event.retrievalCheck as RetrievalCheck | null });
           } else if (event.type === "web_sources") {
             update({ webSources: event.webSources as WebSource[] });
           } else if (event.type === "usage") {

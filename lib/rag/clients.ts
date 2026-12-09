@@ -1,7 +1,9 @@
 import { CohereClient } from "cohere-ai";
 import OpenAI from "openai";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+import { extractReasoningMiddleware, wrapLanguageModel } from "ai";
 import type { AppSettings } from "@/types";
+import { withReasoningContentAsReasoning } from "./think";
 
 type LlmSettings = Pick<AppSettings, "localLlm" | "openrouterModel">;
 
@@ -85,15 +87,18 @@ export function getAgentModel(settings: LlmSettings, options: AgentModelOptions 
       }
     : undefined;
 
-  const chatModel = settings.localLlm
-    ? createOpenRouter({
-        apiKey: process.env.LOCAL_LLM_API_KEY || "local",
-        baseURL: settings.localLlm.baseUrl,
-        fetch: localFetch,
-      }).chat(settings.localLlm.model, reasoningSettings)
-    : getOpenRouterAiSdkProvider().chat(settings.openrouterModel, reasoningSettings);
+  if (!settings.localLlm) return getOpenRouterAiSdkProvider().chat(settings.openrouterModel, reasoningSettings);
 
-  return chatModel;
+  // Local reasoning models send their thinking as llama.cpp's
+  // `reasoning_content` field or as <think> tags in the text; both are
+  // turned into proper reasoning here (lib/rag/think.ts), instead of being
+  // dropped or leaking into the answer.
+  const local = createOpenRouter({
+    apiKey: process.env.LOCAL_LLM_API_KEY || "local",
+    baseURL: settings.localLlm.baseUrl,
+    fetch: withReasoningContentAsReasoning(localFetch),
+  }).chat(settings.localLlm.model, reasoningSettings);
+  return wrapLanguageModel({ model: local, middleware: extractReasoningMiddleware({ tagName: "think" }) });
 }
 
 let _cohere: CohereClient | null = null;

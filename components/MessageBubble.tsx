@@ -13,7 +13,7 @@ import { MermaidDiagram } from "./rich/MermaidDiagram";
 import { CodeBlock } from "./rich/CodeBlock";
 import "highlight.js/styles/github-dark.css";
 import { AlertTriangle, Bot, BookOpen, Clock, Copy, Check, Pencil, ChevronLeft, ChevronRight, Library, Shrink } from "lucide-react";
-import type { AgentOptions, ChatMessage, CitationCheck, Source, WebSource } from "@/types";
+import type { AgentOptions, ChatMessage, CitationCheck, RetrievalCheck, Source, WebSource } from "@/types";
 import { normalizeMathDelimiters } from "@/lib/markdown";
 import { PipelineStatus } from "./PipelineStatus";
 import { AgentSteps, LiveReasoning } from "./AgentSteps";
@@ -104,7 +104,19 @@ function ModeBadge({
         {isAgent ? "Agent" : "RAG"}
       </span>
       {isAgent && deepThinking && (
-        <span className="normal-case text-brass-300/90">Deep thinking</span>
+        <span
+          className="normal-case text-brass-300/90"
+          title={
+            agentOptions?.thinking === "native"
+              ? "The model reasoned before answering."
+              : agentOptions?.thinking === "review"
+                ? "This model doesn't reason on its own, so its draft was reviewed against the sources and revised."
+                : undefined
+          }
+        >
+          Deep thinking
+          {agentOptions?.thinking === "native" ? " · reasoned" : agentOptions?.thinking === "review" ? " · draft reviewed" : ""}
+        </span>
       )}
       {isAgent && deepResearch && (
         <span className="normal-case text-teal-400">Deep research</span>
@@ -147,6 +159,10 @@ function AgentStageLine({ stage, detail }: { stage: string; detail?: string }) {
   const label =
     stage === "reasoning"
       ? "Reasoning..."
+      : stage === "reviewing"
+      ? "Reviewing the draft against the sources..."
+      : stage === "checking_pdfs"
+      ? "Checking web results for PDFs..."
       : stage === "deep_research"
       ? `Researching${detail ? ` · ${detail}` : ""}...`
       : stage === "calling_tool"
@@ -412,6 +428,11 @@ export function MessageBubble({
                   {isAgent && message.isStreaming && !message.content && message.stage && (
                     <AgentStageLine stage={message.stage} detail={message.stageDetail} />
                   )}
+                  {isAgent && message.isStreaming && message.content && message.stage === "reviewing" && (
+                    <p className="mb-2 text-xs text-brass-300 font-mono animate-pulse">
+                      Reviewing this draft against the sources...
+                    </p>
+                  )}
 
                   <div className="prose-answer text-[15px] text-paper-200 leading-relaxed">
                     <ReactMarkdown
@@ -425,6 +446,10 @@ export function MessageBubble({
                       <span className="inline-block w-1.5 h-4 bg-brass-400 align-middle ml-0.5 animate-blink" />
                     )}
                   </div>
+
+                  {!message.isStreaming && message.retrievalCheck && (
+                    <RetrievalCheckNotice check={message.retrievalCheck} />
+                  )}
 
                   {sourceCount > 0 && (
                     <div className="mt-3 flex flex-wrap items-center gap-1.5">
@@ -514,6 +539,40 @@ const ISSUE_LABEL: Record<CitationCheck["issues"][number]["kind"], string> = {
  * (lib/rag/citation-check.ts). Collapsed by default: a prompt to look,
  * not a verdict.
  */
+// Shown only when the check found a gap, or had to search twice: a "yes"
+// on the first try is the normal case and needs no note.
+function RetrievalCheckNotice({ check }: { check: RetrievalCheck }) {
+  if (check.verdict === "yes" && !check.retried) return null;
+  const text =
+    check.verdict === "no"
+      ? "Your documents don't seem to cover this question"
+      : check.verdict === "partly"
+        ? "Your documents only partly cover this question"
+        : "Found after a second, reworded search";
+  const how =
+    check.method === "model"
+      ? "Checked by asking the model whether the passages answer the question."
+      : "Judged from how well the passages matched the question.";
+  return (
+    <div
+      className={cn(
+        "mt-2 rounded-md border px-2.5 py-1.5 text-xs flex items-start gap-1.5",
+        check.verdict === "yes" ? "border-ink-600 text-paper-400" : "border-brass-400/30 bg-brass-400/5 text-brass-300"
+      )}
+      title={how}
+    >
+      <AlertTriangle size={12} className={cn("shrink-0 mt-0.5", check.verdict === "yes" && "hidden")} />
+      <span>
+        {text}
+        {check.missing ? <span className="text-paper-400">: missing {check.missing}</span> : null}
+        {check.retried && check.verdict !== "yes" ? (
+          <span className="text-paper-400"> (a second, reworded search didn't find more)</span>
+        ) : null}
+      </span>
+    </div>
+  );
+}
+
 function CitationCheckNotice({ check }: { check: CitationCheck }) {
   const [open, setOpen] = useState(false);
   const n = check.issues.length;

@@ -33,9 +33,29 @@ export type WebSource = {
   relevanceScore?: number;
   /** The agent read the whole page (fetch_web_page), not just a search snippet. */
   read?: boolean;
+  /**
+   * The PDF behind this result (the URL itself, or one its page offers),
+   * added to the Shelf instead of the page. null = checked, none found;
+   * absent = not checked yet.
+   */
+  pdfUrl?: string | null;
 };
 
 export type RerankResultMethod = "cohere" | "bm25" | "vector";
+
+/**
+ * RAG mode's verdict on whether the retrieved passages answer the
+ * question (lib/rag/sufficiency.ts). "yes" isn't shown; the others are.
+ */
+export type RetrievalCheck = {
+  verdict: "yes" | "partly" | "no";
+  /** How it was decided: from rerank/keyword scores alone, or by asking the model. */
+  method: "scores" | "model";
+  /** What the passages don't cover, when the model said "partly" or "no". */
+  missing?: string | null;
+  /** A second, reworded search was run because the first came up short. */
+  retried?: boolean;
+};
 
 export type { CitationCheck, CitationIssue } from "@/lib/rag/citation-check";
 import type { CitationCheck } from "@/lib/rag/citation-check";
@@ -55,6 +75,7 @@ export type ChatMessage = {
   agentOptions?: AgentOptions;
   sources?: Source[];
   webSources?: WebSource[];
+  retrievalCheck?: RetrievalCheck | null;
   rerankMethod?: RerankResultMethod | string;
   agentSteps?: AgentStep[];
   /** Reasoning streaming in for the current round; cleared when the round ends. */
@@ -89,6 +110,10 @@ export type DocumentRecord = {
   progressTotal?: number;
   /** Set when the document was added from a web page. */
   sourceUrl?: string | null;
+  /** 2–3 sentence catalogue entry, written after indexing; null until then. */
+  summary?: string | null;
+  /** Key topics, comma-separated. */
+  summaryTopics?: string | null;
   createdAt: string;
 };
 
@@ -147,6 +172,12 @@ export type AppSettings = AppLimits & {
 export type AgentOptions = {
   deepThinking: boolean;
   deepResearch: boolean;
+  /**
+   * How Deep thinking actually thought: the model's own reasoning
+   * ("native"), or a review pass over the draft ("review") for a model
+   * that doesn't reason. Absent on older answers.
+   */
+  thinking?: "native" | "review" | null;
 };
 
 export type AgentThinkingMode = "standard" | "deep";
@@ -225,6 +256,7 @@ export type StoredChatMessage = {
   documentScope?: DocumentScopeEntry[] | null;
   agentOptions?: AgentOptions | null;
   webSources?: WebSource[] | null;
+  retrievalCheck?: RetrievalCheck | null;
   createdAt: string;
 };
 
@@ -324,6 +356,12 @@ export type ModelToolCheck = {
   modelId: string;
   isAutoRouter: boolean;
   supportsTools: boolean | null;
+  /**
+   * The model reasons natively (OpenRouter's "reasoning" parameter), so
+   * Deep thinking uses that; otherwise the agent reviews its own draft.
+   * null = unknown (local models, the auto-router).
+   */
+  supportsReasoning?: boolean | null;
   suggestions: string[];
 };
 

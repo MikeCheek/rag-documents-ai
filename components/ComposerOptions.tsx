@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Brain, Check, Plus, Telescope, X } from "lucide-react";
 import { useMode, type DeepMode } from "./ModeProvider";
 import { cn } from "@/lib/utils";
+import type { ModelToolCheck } from "@/types";
 
 const DEEP_OPTIONS: {
   value: Exclude<DeepMode, "off">;
@@ -34,7 +35,18 @@ const DEEP_OPTIONS: {
 export function ComposerOptionsButton({ disabled }: { disabled?: boolean }) {
   const { mode, setMode, deepMode, setDeepMode } = useMode();
   const [open, setOpen] = useState(false);
+  const [modelCheck, setModelCheck] = useState<ModelToolCheck | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  // Whether the model reasons on its own decides what Deep thinking does,
+  // so the menu says which it will be. Checked once, when first opened.
+  useEffect(() => {
+    if (!open || modelCheck) return;
+    fetch("/api/agent-model-check")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: ModelToolCheck | null) => json?.modelId && setModelCheck(json))
+      .catch(() => {});
+  }, [open, modelCheck]);
 
   useEffect(() => {
     if (!open) return;
@@ -102,6 +114,11 @@ export function ComposerOptionsButton({ disabled }: { disabled?: boolean }) {
                 <span className="flex-1 min-w-0">
                   <span className="block text-sm text-paper-200">{opt.label}</span>
                   <span className="block text-xs text-paper-400 leading-snug">{opt.description}</span>
+                  {opt.value === "thinking" && modelCheck && (
+                    <span className="block mt-1 text-[11px] text-paper-400/80 leading-snug">
+                      {thinkingNote(modelCheck)}
+                    </span>
+                  )}
                 </span>
                 <span className="w-4 shrink-0 mt-0.5">
                   {active && <Check size={15} className="text-brass-300" />}
@@ -118,6 +135,17 @@ export function ComposerOptionsButton({ disabled }: { disabled?: boolean }) {
       )}
     </div>
   );
+}
+
+function thinkingNote(check: ModelToolCheck): string {
+  if (check.local) {
+    return "Uses the local model's reasoning if it has one (Qwen3, DeepSeek R1…); otherwise it drafts, then reviews the draft.";
+  }
+  if (check.supportsReasoning === true) return `${check.modelId} reasons before answering; you can read its reasoning.`;
+  if (check.supportsReasoning === false) {
+    return `${check.modelId} can't reason on its own, so it drafts an answer, then reviews it against the sources (one extra call).`;
+  }
+  return "Uses the model's reasoning if it has one; otherwise it drafts, then reviews the draft.";
 }
 
 /** The active deep mode, shown next to "Search in"; the × turns it off. */

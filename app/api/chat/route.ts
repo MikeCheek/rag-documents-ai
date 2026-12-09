@@ -17,6 +17,10 @@ import {
   fitPassages,
 } from "@/lib/rag/context-budget";
 import { learnContextWindowFromError } from "@/lib/rag/local-context";
+import { detectPdfs } from "@/lib/web/pdf-link";
+import { createThinkFilter } from "@/lib/rag/think";
+import { checkAndCorrect, verdictInstruction } from "@/lib/rag/sufficiency";
+import { isOverviewQuestion, shelfOverview } from "@/lib/rag/shelf-lookup";
 import { TimingCollector, persistTimings } from "@/lib/rag/timing";
 import { openrouterLimiter } from "@/lib/rag/rate-limiter";
 import type { AppSettings, ChatMode, WebSource } from "@/types";
@@ -167,7 +171,7 @@ export async function POST(req: NextRequest) {
         // Mutually exclusive; research wins if a client sends both.
         const deepResearch = body?.deepResearch === true;
         const deepThinking = body?.deepThinking === true && !deepResearch;
-        const { finalContent, steps, sources, webSources, rerankMethod, llmCallCount: agentCalls, promptTokens } =
+        const { finalContent, steps, sources, webSources: foundWebSources, rerankMethod, llmCallCount: agentCalls, promptTokens, thinking } =
           await runAgentLoop(
           query,
           history,
@@ -195,6 +199,16 @@ export async function POST(req: NextRequest) {
 
         const llmCallCount = agentCalls + compactionCalls;
         const durationMs = Date.now() - turnStartedAt;
+
+        // Which results have a PDF behind them, for the "PDF" tag and so
+        // "Add to shelf" adds the PDF. Pages the agent read already know;
+        // the rest are checked now, in parallel, after the answer streamed.
+        let webSources = foundWebSources;
+        if (webSources.length && !req.signal.aborted) {
+          send({ type: "stage", stage: "checking_pdfs" });
+          webSources = await detectPdfs(webSources).catch(() => webSources);
+          send({ type: "web_sources", webSources: slimWebSources(webSources) });
+        }
         timing.record("total", durationMs);
 
         const wasStopped = req.signal.aborted;
@@ -222,7 +236,7 @@ export async function POST(req: NextRequest) {
             durationMs,
             promptTokens,
             editGroupId,
-            agentOptions: { deepThinking, deepResearch },
+            agentOptions: { deepThinking, deepResearch, thinking },
           })
           .returning();
         awaitingReply = false;
@@ -242,7 +256,7 @@ export async function POST(req: NextRequest) {
       // ---------------------------------------------------------------
       // RAG mode: fixed retrieve-then-answer pipeline.
       // ---------------------------------------------------------------
-      const { sources, rerankMethod } = await runRetrievalPipeline(
+      const retrieval = await runRetrievalPipeline(
         query,
         history,
         summary,
@@ -252,6 +266,35 @@ export async function POST(req: NextRequest) {
         { documentIds, abortSignal: req.signal }
       );
 
+      // A question about the documents as a whole ("what do my documents
+      // cover?") is answered from each document's summary, which passage
+      // retrieval can't give: it returns whatever ranks highest.
+      const overviewQuestion = isOverviewQuestion(query);
+      const overview = overviewQuestion
+        ? await shelfOverview(documentIds, Math.min(12_000, Math.floor(limits.windowTokens * 3.5 * 0.3)))
+        : null;
+
+      // Do the passages answer the question? Scores first, the model only
+      // when they're borderline, and one reworded search if they don't
+      // (lib/rag/sufficiency.ts). Not for overview questions, which the
+      // summaries answer.
+      const checked = overview
+        ? { check: null, sources: retrieval.sources, rerankMethod: retrieval.rerankMethod, llmCalls: 0 }
+        : await timing.time("retrieval_check", () =>
+            checkAndCorrect({
+              query,
+              sources: retrieval.sources,
+              rerankMethod: retrieval.rerankMethod,
+              settings,
+              documentIds,
+              gradeMaxChars: Math.min(12_000, Math.floor((limits.windowTokens - 1_500) * 3.5 * 0.6)),
+              onStage: (stage, detail) => send({ type: "stage", stage, detail }),
+              abortSignal: req.signal,
+            })
+          );
+      const { sources, rerankMethod, check: retrievalCheck } = checked;
+      if (retrievalCheck) send({ type: "retrieval_check", retrievalCheck });
+
       send({ type: "sources", sources, rerankMethod });
       incrementChunkUsage(sources.map((s) => s.chunkId));
 
@@ -260,10 +303,10 @@ export async function POST(req: NextRequest) {
       // Deterministic from settings: the pipeline makes exactly one
       // optimize_query call when that mode is "llm", and the final answer
       // call only happens when there are sources to answer from.
-      let llmCallCount = compactionCalls + (settings.queryOptimization === "llm" ? 1 : 0);
+      let llmCallCount = compactionCalls + (settings.queryOptimization === "llm" ? 1 : 0) + checked.llmCalls;
       let promptTokens: number | null = null;
 
-      if (sources.length === 0) {
+      if (sources.length === 0 && !overview) {
         answer =
           "I couldn't find anything relevant in the uploaded documents to answer that. Try uploading a document on this topic, or rephrase your question.";
         send({ type: "token", content: answer });
@@ -271,9 +314,17 @@ export async function POST(req: NextRequest) {
         llmCallCount++;
         // Each source carries its neighboring passages, for context the
         // chunk boundary would otherwise cut off (lib/rag/context.ts).
-        const systemPrompt = summary
-          ? `${SYSTEM_PROMPT_BASE}\n\nEarlier conversation summary, for context:\n${summary}`
-          : SYSTEM_PROMPT_BASE;
+        const verdictNote = retrievalCheck ? verdictInstruction(retrievalCheck) : null;
+        const systemPrompt = [
+          SYSTEM_PROMPT_BASE,
+          overview
+            ? `The question is about the documents as a whole. Answer it from this overview of every document (their summaries), and cite passages [n] only where you use them.\n\n${overview}`
+            : null,
+          verdictNote,
+          summary ? `Earlier conversation summary, for context:\n${summary}` : null,
+        ]
+          .filter(Boolean)
+          .join("\n\n");
         // What's left of the window for passages once everything else in
         // the request, and room for the answer, is counted. Matters on
         // small local windows (8K), where all the retrieved passages with
@@ -325,16 +376,22 @@ export async function POST(req: NextRequest) {
               { signal: req.signal }
             );
 
+            // A local reasoning model may put its thinking in <think> tags
+            // in the text: kept out of the answer (lib/rag/think.ts).
+            const think = createThinkFilter();
+            const emit = (visible: string) => {
+              if (!visible) return;
+              answer += visible;
+              partialAnswer = answer;
+              send({ type: "token", content: visible });
+            };
             for await (const chunk of completion) {
               const delta = chunk.choices[0]?.delta?.content;
-              if (delta) {
-                answer += delta;
-                partialAnswer = answer;
-                send({ type: "token", content: delta });
-              }
+              if (delta) emit(think.push(delta));
               if (chunk.usage?.total_tokens) totalTokens = chunk.usage.total_tokens;
               if (chunk.usage?.prompt_tokens) promptTokens = chunk.usage.prompt_tokens;
             }
+            emit(think.flush());
           } catch (err: any) {
             // A genuine failure (before or during the stream) should still
             // surface normally — only a deliberate stop (our own signal
@@ -364,6 +421,7 @@ export async function POST(req: NextRequest) {
           role: "assistant",
           content: persistedAnswer,
           mode: "rag",
+          retrievalCheck,
           citationCheck,
           sources: sources.length ? sources : null,
           rerankMethod,

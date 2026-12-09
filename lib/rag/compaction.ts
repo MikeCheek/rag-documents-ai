@@ -1,4 +1,5 @@
 import { and, asc, eq, gt } from "drizzle-orm";
+import { stripThink } from "./think";
 import { getDb, chatsTable, chatMessagesTable } from "@/db";
 import { getLlmClient } from "./clients";
 import { getSettings } from "./settings";
@@ -162,7 +163,7 @@ async function runCompaction(chatId: string, options: CompactOptions): Promise<C
     llmCalls++;
     logApiCall(settings.localLlm ? "local" : "openrouter", "compaction", { tokensUsed: response.usage?.total_tokens });
 
-    const newSummary = response.choices[0]?.message?.content?.trim();
+    const newSummary = stripThink(response.choices[0]?.message?.content ?? "");
     if (!newSummary) throw new Error("The model returned an empty summary.");
 
     // Saved after every batch, so a failure part-way keeps the progress.
