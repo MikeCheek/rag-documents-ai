@@ -48,7 +48,7 @@ export function DocumentScopePicker({
     onChange(selected.includes(id) ? selected.filter((s) => s !== id) : [...selected, id]);
 
   return (
-    <div ref={rootRef} className="relative max-w-[720px] mx-auto mb-2 flex items-center gap-1.5 text-xs text-paper-400">
+    <div ref={rootRef} className="relative flex items-center gap-1.5 text-xs text-paper-400">
       <span>Search in</span>
       <button
         type="button"

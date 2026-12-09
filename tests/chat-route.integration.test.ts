@@ -25,7 +25,7 @@ vi.mock("@/lib/rag/embeddings", () => ({
 // What the stubbed model "answers", and what it was asked.
 const llm = { answer: "", lastPrompt: "" };
 vi.mock("@/lib/rag/clients", () => ({
-  getOpenRouter: () => ({
+  getLlmClient: () => ({
     chat: {
       completions: {
         create: async (req: any) => {

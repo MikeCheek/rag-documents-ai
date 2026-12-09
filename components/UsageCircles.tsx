@@ -64,8 +64,8 @@ function computeCircles(snapshot: UsageSnapshot): { label: string; state: Circle
     },
     { label: "Cohere", state: cohereDot },
     {
-      label: "Local embeddings",
-      state: { color: "teal", title: `Local embeddings: ${usage.local.callsToday} calls today, no limit`, pct: 100 },
+      label: "Local model calls",
+      state: { color: "teal", title: `Local models: ${usage.local.callsToday} calls today`, pct: 100 },
     },
   ];
 }

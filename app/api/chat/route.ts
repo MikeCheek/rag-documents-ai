@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { eq, inArray } from "drizzle-orm";
 import { getDb, chatsTable, chatMessagesTable, documentsTable } from "@/db";
-import { getOpenRouter } from "@/lib/rag/clients";
+import { getLlmClient } from "@/lib/rag/clients";
 import { runRetrievalPipeline } from "@/lib/rag/pipeline";
 import { runAgentLoop } from "@/lib/agent/loop";
 import { getSettings } from "@/lib/rag/settings";
@@ -9,10 +9,17 @@ import { createEventStream } from "@/lib/stream";
 import { incrementChunkUsage, logApiCall } from "@/lib/rag/usage";
 import { deriveTitle, getContextUsage, loadChatContext } from "@/lib/rag/chats";
 import { compactChat } from "@/lib/rag/compaction";
-import { contextLimitsFor, conversationTokens } from "@/lib/rag/context-budget";
+import {
+  answerReserveTokens,
+  contextLimitsFor,
+  conversationTokens,
+  estimateTokens,
+  fitPassages,
+} from "@/lib/rag/context-budget";
+import { learnContextWindowFromError } from "@/lib/rag/local-context";
 import { TimingCollector, persistTimings } from "@/lib/rag/timing";
 import { openrouterLimiter } from "@/lib/rag/rate-limiter";
-import type { ChatMode } from "@/types";
+import type { AppSettings, ChatMode, WebSource } from "@/types";
 import { formatPages, isUuid } from "@/lib/utils";
 import { RICH_FORMATTING_GUIDE } from "@/lib/rich/prompt";
 import { describeError } from "@/lib/db-errors";
@@ -41,9 +48,9 @@ export async function POST(req: NextRequest) {
 
   // How full the chat's context is now, for the gauge under the prompt
   // bar. Best-effort: never fails the turn it's reporting on.
-  async function sendContext(chatId: string, model: string) {
+  async function sendContext(chatId: string, settings: AppSettings) {
     try {
-      send({ type: "context", context: await getContextUsage(chatId, model) });
+      send({ type: "context", context: await getContextUsage(chatId, settings) });
     } catch (err) {
       console.error("Couldn't measure chat context:", err);
     }
@@ -58,6 +65,8 @@ export async function POST(req: NextRequest) {
     let partialAnswer = "";
     let turnMode: ChatMode = "rag";
     let turnEditGroupId: string | undefined;
+    // For the error handler: a local server refusing an over-long request.
+    let turnLocalLlm: AppSettings["localLlm"] = null;
     try {
       const body = await req.json();
       const query: string = (body?.query ?? "").trim();
@@ -115,6 +124,7 @@ export async function POST(req: NextRequest) {
       const activeChatId: string = chatId;
       let { history, summary } = await loadChatContext(activeChatId);
       const settings = await getSettings();
+      turnLocalLlm = settings.localLlm;
       const turnStartedAt = Date.now();
       const timing = new TimingCollector();
 
@@ -122,7 +132,7 @@ export async function POST(req: NextRequest) {
       // question. If that wouldn't fit the model's context budget, fold
       // older messages into the summary first (lib/rag/compaction.ts).
       let compactionCalls = 0;
-      const limits = await contextLimitsFor(settings.openrouterModel);
+      const limits = await contextLimitsFor(settings);
       if (conversationTokens(summary, history, query) > limits.budgetTokens) {
         send({ type: "stage", stage: "compacting", detail: "the conversation is close to the model's context limit" });
         try {
@@ -154,7 +164,11 @@ export async function POST(req: NextRequest) {
       // a loop before producing a final answer. See lib/agent/loop.ts.
       // ---------------------------------------------------------------
       if (mode === "agent") {
-        const { finalContent, steps, sources, rerankMethod, llmCallCount: agentCalls, promptTokens } = await runAgentLoop(
+        // Mutually exclusive; research wins if a client sends both.
+        const deepResearch = body?.deepResearch === true;
+        const deepThinking = body?.deepThinking === true && !deepResearch;
+        const { finalContent, steps, sources, webSources, rerankMethod, llmCallCount: agentCalls, promptTokens } =
+          await runAgentLoop(
           query,
           history,
           summary,
@@ -172,9 +186,11 @@ export async function POST(req: NextRequest) {
               send({ type: "token_reset" });
             },
             onSources: (sources, rerankMethod) => send({ type: "sources", sources, rerankMethod }),
+            onWebSources: (webSources) => send({ type: "web_sources", webSources: slimWebSources(webSources) }),
+            onReasoning: (text) => send({ type: "reasoning", text }),
           },
           timing,
-          { documentIds, abortSignal: req.signal }
+          { documentIds, abortSignal: req.signal, deepThinking, deepResearch }
         );
 
         const llmCallCount = agentCalls + compactionCalls;
@@ -201,10 +217,12 @@ export async function POST(req: NextRequest) {
             agentSteps: steps.length ? steps : null,
             sources: sources.length ? sources : null,
             rerankMethod: sources.length ? rerankMethod : null,
+            webSources: webSources.length ? slimWebSources(webSources) : null,
             apiCallCount: llmCallCount,
             durationMs,
             promptTokens,
             editGroupId,
+            agentOptions: { deepThinking, deepResearch },
           })
           .returning();
         awaitingReply = false;
@@ -216,7 +234,7 @@ export async function POST(req: NextRequest) {
         persistTimings(activeChatId, assistantMessage.id, "agent", timing.getAll());
 
         send({ type: "usage", apiCallCount: llmCallCount, durationMs });
-        await sendContext(activeChatId, settings.openrouterModel);
+        await sendContext(activeChatId, settings);
         send({ type: "done" });
         return;
       }
@@ -253,15 +271,28 @@ export async function POST(req: NextRequest) {
         llmCallCount++;
         // Each source carries its neighboring passages, for context the
         // chunk boundary would otherwise cut off (lib/rag/context.ts).
-        expandedPassages = await citablePassages(sources);
-        const context = expandedPassages.join("\n\n---\n\n");
-
         const systemPrompt = summary
           ? `${SYSTEM_PROMPT_BASE}\n\nEarlier conversation summary, for context:\n${summary}`
           : SYSTEM_PROMPT_BASE;
+        // What's left of the window for passages once everything else in
+        // the request, and room for the answer, is counted. Matters on
+        // small local windows (8K), where all the retrieved passages with
+        // their neighbors may not fit.
+        const passageBudget =
+          limits.windowTokens -
+          answerReserveTokens(limits.windowTokens) -
+          estimateTokens(systemPrompt) -
+          conversationTokens(null, history, `Question: ${query}`) -
+          32;
+        expandedPassages = fitPassages(
+          await citablePassages(sources),
+          citablePassagesWithoutNeighbors(sources),
+          passageBudget
+        );
+        const context = expandedPassages.join("\n\n---\n\n");
 
         const waitStartedAt = Date.now();
-        await openrouterLimiter.waitForSlot(settings.openrouterPerMinuteCap, (waitMs) =>
+        if (!settings.localLlm) await openrouterLimiter.waitForSlot(settings.openrouterPerMinuteCap, (waitMs) =>
           send({
             type: "stage",
             stage: "rate_limited",
@@ -272,15 +303,15 @@ export async function POST(req: NextRequest) {
         if (actuallyWaitedMs > 50) timing.record("rate_limit_wait", actuallyWaitedMs);
 
         await timing.time("generate", async () => {
-          const openrouter = getOpenRouter();
+          const llm = getLlmClient(settings);
           let totalTokens: number | undefined;
 
           try {
-            const completion = await openrouter.chat.completions.create(
+            const completion = await llm.chat.completions.create(
               {
-                model: settings.openrouterModel,
+                model: settings.localLlm?.model ?? settings.openrouterModel,
                 stream: true,
-                stream_options: { include_usage: true },
+                ...(!settings.localLlm && { stream_options: { include_usage: true } }),
                 temperature: 0.3,
                 messages: [
                   { role: "system", content: systemPrompt },
@@ -312,7 +343,7 @@ export async function POST(req: NextRequest) {
             if (!req.signal.aborted) throw err;
           }
 
-          logApiCall("openrouter", "chat_completion", { tokensUsed: totalTokens });
+          logApiCall(settings.localLlm ? "local" : "openrouter", "chat_completion", { tokensUsed: totalTokens });
         });
       }
 
@@ -351,7 +382,7 @@ export async function POST(req: NextRequest) {
       persistTimings(activeChatId, assistantMessage.id, "rag", timing.getAll());
 
       send({ type: "usage", apiCallCount: llmCallCount, durationMs });
-      await sendContext(activeChatId, settings.openrouterModel);
+      await sendContext(activeChatId, settings);
       send({ type: "done" });
     } catch (err: any) {
       const stopped = req.signal.aborted;
@@ -359,7 +390,12 @@ export async function POST(req: NextRequest) {
       // handling (e.g. during retrieval) isn't a failure: no error log, and
       // no error event, since nobody's listening anymore.
       if (!stopped) console.error("Chat route failed:", err);
-      const message = describeError(err);
+      const learnedWindow = learnContextWindowFromError(turnLocalLlm, err);
+      const message = learnedWindow
+        ? `This request was too long for your local model's ${learnedWindow.toLocaleString()}-token context. ` +
+          `The Reading Room now knows that limit: send your message again and older messages will be compacted to fit. ` +
+          `For longer chats, raise the context size in Local AI Lab (or your model server).`
+        : describeError(err);
       if (!stopped) send({ type: "error", message });
       // Either way the question gets a reply in the history, rather than
       // being left unanswered: what was produced so far, plus why it ended.
@@ -405,6 +441,18 @@ async function saveFailedTurn(
  * passage with its neighbors stitched on. Used both to build the RAG
  * prompt and to check the answer's citations against the same text.
  */
+/** Web sources as the browser and the database keep them: no page text. */
+function slimWebSources(webSources: WebSource[]): WebSource[] {
+  return webSources.map(({ content: _content, ...rest }) => rest);
+}
+
+function citablePassagesWithoutNeighbors(sources: Source[]): string[] {
+  return sources.map((s, i) => {
+    const pages = formatPages(s.pageStart, s.pageEnd);
+    return `[${i + 1}] (from "${s.documentName}"${pages ? `, ${pages}` : ""})\n${s.content}`;
+  });
+}
+
 async function citablePassages(sources: Source[]): Promise<string[]> {
   const expanded = await expandWithNeighbors(sources);
   return sources.map((s, i) => {

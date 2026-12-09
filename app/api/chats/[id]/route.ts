@@ -44,7 +44,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
       messages,
       // For the context gauge; a chat still loads if this can't be measured.
       context: await getSettings()
-        .then((settings) => getContextUsage(params.id, settings.openrouterModel))
+        .then((settings) => getContextUsage(params.id, settings))
         .catch(() => null),
     });
   } catch (err: any) {

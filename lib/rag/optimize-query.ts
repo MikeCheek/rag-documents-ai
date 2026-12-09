@@ -1,4 +1,5 @@
-import { getOpenRouter } from "./clients";
+import { getLlmClient } from "./clients";
+import type { AppSettings } from "@/types";
 import { logApiCall } from "./usage";
 
 const SYSTEM_PROMPT = `You are part of a RAG (Retrieval-Augmented Generation) system. Rewrite the user's message into a short, self-contained search query optimized for retrieving relevant passages from a document knowledge base.
@@ -15,19 +16,19 @@ export async function getOptimizedQuery(
   query: string,
   history: { role: "user" | "assistant"; content: string }[] = [],
   summary: string | null | undefined,
-  model: string,
+  settings: AppSettings,
   abortSignal?: AbortSignal
 ): Promise<string> {
-  const openrouter = getOpenRouter();
+  const llm = getLlmClient(settings);
 
   const recentHistory = history.slice(-4);
   const systemPrompt = summary
     ? `${SYSTEM_PROMPT}\n\nEarlier conversation summary, for context:\n${summary}`
     : SYSTEM_PROMPT;
 
-  const response = await openrouter.chat.completions.create(
+  const response = await llm.chat.completions.create(
     {
-      model,
+      model: settings.localLlm?.model ?? settings.openrouterModel,
       messages: [
         { role: "system", content: systemPrompt },
         ...recentHistory.map((m) => ({ role: m.role, content: m.content })),
@@ -38,7 +39,7 @@ export async function getOptimizedQuery(
     { signal: abortSignal }
   );
 
-  logApiCall("openrouter", "optimize_query", {
+  logApiCall(settings.localLlm ? "local" : "openrouter", "optimize_query", {
     tokensUsed: response.usage?.total_tokens,
   });
 

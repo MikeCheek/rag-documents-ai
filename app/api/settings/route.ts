@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSettings, updateSettings } from "@/lib/rag/settings";
+import { parseLocalLlm } from "@/lib/rag/local-llm";
 import { WHISPER_MODEL_IDS } from "@/lib/voice/whisper-models";
 import type { AppLimits, AppSettings, QueryOptimizationMode, RerankMode } from "@/types";
 
@@ -79,6 +80,14 @@ export async function PATCH(req: NextRequest) {
         );
       }
       patch.openrouterModel = model;
+    }
+
+    if (body?.localLlm !== undefined) {
+      try {
+        patch.localLlm = body.localLlm === null ? null : parseLocalLlm(body.localLlm);
+      } catch (err) {
+        return NextResponse.json({ error: (err as Error).message }, { status: 400 });
+      }
     }
 
     if (body?.searxngBaseUrl !== undefined) {

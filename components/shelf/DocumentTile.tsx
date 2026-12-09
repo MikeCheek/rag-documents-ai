@@ -1,10 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import { FileText, Loader2, CheckCircle2, XCircle, Trash2, Clock, RotateCcw } from "lucide-react";
+import Link from "next/link";
+import { BookOpen, FileText, Globe, Loader2, CheckCircle2, XCircle, Trash2, Clock, RotateCcw } from "lucide-react";
 import type { DocumentRecord } from "@/types";
 import { formatBytes, relativeTime, cn } from "@/lib/utils";
 import { InlineEditableText } from "@/components/InlineEditableText";
+
+function hostnameOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
 
 const STATUS_STYLE: Record<
   DocumentRecord["status"],
@@ -85,9 +94,14 @@ export function DocumentTile({
   return (
     <div className="flex flex-col rounded-lg border border-ink-600 bg-ink-800 p-4 hover:border-ink-500 transition-colors">
       <div className="flex items-start justify-between gap-2 mb-3">
-        <div className="flex items-center justify-center h-9 w-9 rounded-lg bg-ink-700 text-paper-400 shrink-0">
-          <FileText size={16} />
-        </div>
+        <Link
+          href={`/shelf/${doc.id}`}
+          className="flex items-center justify-center h-9 w-9 rounded-lg bg-ink-700 text-paper-400 shrink-0 hover:text-brass-300 hover:bg-ink-600 transition-colors"
+          aria-label={`Open ${doc.name}`}
+          title="Open"
+        >
+          {doc.sourceUrl ? <Globe size={16} /> : <FileText size={16} />}
+        </Link>
         <StatusBadge status={doc.status} />
       </div>
 
@@ -97,6 +111,19 @@ export function DocumentTile({
         className="text-sm text-paper-200 leading-snug line-clamp-2 mb-2 block"
         inputClassName="text-sm text-paper-200 w-full"
       />
+
+      {doc.sourceUrl && (
+        <a
+          href={doc.sourceUrl}
+          target="_blank"
+          rel="noreferrer"
+          title={doc.sourceUrl}
+          className="-mt-1 mb-2 flex items-center gap-1 text-[11px] text-paper-400 hover:text-brass-300 transition-colors min-w-0"
+        >
+          <Globe size={11} className="shrink-0" />
+          <span className="truncate">{hostnameOf(doc.sourceUrl)}</span>
+        </a>
+      )}
 
       <p className="text-xs text-paper-400 mt-auto line-clamp-2">
         {doc.status === "ready" &&
@@ -111,6 +138,16 @@ export function DocumentTile({
         <span className="text-[10px] font-mono uppercase text-paper-400">{doc.fileType}</span>
         <div className="flex items-center gap-2">
           <span className="text-[11px] text-paper-400">{relativeTime(doc.createdAt)}</span>
+          {(doc.status === "ready" || doc.chunkCount > 0) && (
+            <Link
+              href={`/shelf/${doc.id}`}
+              className="flex items-center gap-1 text-[11px] text-paper-400 hover:text-brass-300 transition-colors p-0.5"
+              aria-label={`Open ${doc.name}`}
+              title="Open"
+            >
+              <BookOpen size={13} />
+            </Link>
+          )}
           {doc.status === "failed" && onRetry && (
             <button
               onClick={() => onRetry(doc.id)}

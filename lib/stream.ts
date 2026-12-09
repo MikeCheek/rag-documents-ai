@@ -9,6 +9,8 @@ export type StreamEvent =
   | { type: "citation_check"; citationCheck: unknown }
   | { type: "sources"; sources: unknown[]; rerankMethod: string | null }
   | { type: "agent_step"; step: unknown }
+  | { type: "web_sources"; webSources: unknown[] }
+  | { type: "reasoning"; text: string }
   | { type: "usage"; apiCallCount: number; durationMs: number }
   | { type: "document"; document: unknown }
   | { type: "chat"; chat: unknown }

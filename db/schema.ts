@@ -32,6 +32,8 @@ export const documentsTable = pgTable("documents", {
   // Only documents embedded with the current model are searched, and the
   // background worker re-embeds the rest (lib/jobs/worker.ts).
   embeddingModel: text("embedding_model"),
+  // Set when the document was added from a web page ("Add to shelf").
+  sourceUrl: text("source_url"),
   // While not ready: what the background worker is doing, and how far.
   stage: text("stage"), // queued | ocr | embedding | reembedding
   progressDone: integer("progress_done").notNull().default(0),
@@ -41,6 +43,20 @@ export const documentsTable = pgTable("documents", {
 
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   dataType: () => "bytea",
+});
+
+// The original file of an upload (0017_document_files.sql), kept so the
+// Shelf can display and download it. Absent for documents uploaded
+// before it existed and for web pages (their text is the document).
+export const documentFilesTable = pgTable("document_files", {
+  documentId: uuid("document_id")
+    .primaryKey()
+    .references(() => documentsTable.id, { onDelete: "cascade" }),
+  fileName: text("file_name").notNull(),
+  mimeType: text("mime_type").notNull(),
+  sizeBytes: integer("size_bytes").notNull(),
+  data: bytea("data").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
 // Background job queue — see lib/jobs/queue.ts.
@@ -147,6 +163,8 @@ export const chatMessagesTable = pgTable(
     isActiveVersion: boolean("is_active_version").notNull().default(true),
     citationCheck: jsonb("citation_check"), // CitationCheck | null — see lib/rag/citation-check.ts
     documentScope: jsonb("document_scope"), // [{ id, name }] | null — "Search in" on user messages
+    agentOptions: jsonb("agent_options"), // { deepThinking: boolean; deepResearch: boolean } — agent mode
+    webSources: jsonb("web_sources"), // WebSource[] | null — web pages found/read in agent mode
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => ({
@@ -263,6 +281,7 @@ export const settingsTable = pgTable("settings", {
   rerankMethod: text("rerank_method").notNull().default("cohere"), // "cohere" | "bm25" | "off"
   agentMaxSteps: integer("agent_max_steps").notNull().default(6),
   openrouterModel: text("openrouter_model").notNull().default("openrouter/free"),
+  localLlm: jsonb("local_llm").$type<{ baseUrl: string; model: string }>(),
   searxngBaseUrl: text("searxng_base_url"), // null = web search not configured/offered
   // Which Whisper variant the mic button loads for local speech-to-text —
   // a server-side setting like openrouterModel, not a browser preference,

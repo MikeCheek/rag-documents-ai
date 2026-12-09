@@ -1,11 +1,12 @@
 import { streamText, tool, jsonSchema, stepCountIs } from "ai";
 import { getDb, toolCallLogTable } from "@/db";
 import { getAgentModel } from "@/lib/rag/clients";
+import { answerReserveTokens, contextLimitsFor, estimateTokens } from "@/lib/rag/context-budget";
 import { logApiCall } from "@/lib/rag/usage";
 import type { TimingCollector } from "@/lib/rag/timing";
 import type { RerankResultMethod } from "@/lib/rag/rerank";
 import { openrouterLimiter } from "@/lib/rag/rate-limiter";
-import type { AgentStep, AppSettings, Source } from "@/types";
+import type { AgentStep, AppSettings, Source, WebSource } from "@/types";
 import {
   getAvailableBuiltinTools,
   getBuiltinToolInfo,
@@ -39,7 +40,7 @@ You also have persistent memory that carries across every future chat, not just 
 
 Be economical with tool calls: prefer one well-chosen query per distinct concept over several overlapping variations of the same query, and stop searching once you have enough information rather than re-querying for marginal gains. Never issue two searches that differ only slightly in wording — if a search didn't return what you needed, either try one genuinely different angle or move on.
 
-Once you have enough information, give a clear, well-organized final answer without calling any more tools. Cite passages you used with [1], [2], etc. matching the index shown next to each result — that numbering is consistent across every search you've made this turn, so the same source always has the same number. For math, chemistry, or nuclear notation, write LaTeX delimited with single dollar signs for inline (e.g. $E=mc^2$) and double dollar signs for standalone equations (e.g. $$...$$). Do not use \\( \\) or \\[ \\] delimiters.
+Once you have enough information, give a clear, well-organized final answer without calling any more tools. Cite passages you used with [1], [2], etc. matching the index shown next to each result — that numbering is consistent across every search you've made this turn, so the same source always has the same number. Web results have no number: cite a web page as a markdown link to its URL, e.g. [Page title](https://example.com), never as [n]. For math, chemistry, or nuclear notation, write LaTeX delimited with single dollar signs for inline (e.g. $E=mc^2$) and double dollar signs for standalone equations (e.g. $$...$$). Do not use \\( \\) or \\[ \\] delimiters.
 
 ${RICH_FORMATTING_GUIDE}`;
 
@@ -51,12 +52,17 @@ export type AgentLoopCallbacks = {
    *  a tool call, not the final answer. */
   onTokenReset: () => void;
   onSources: (sources: Source[], rerankMethod: RerankResultMethod | null) => void;
+  /** Web pages found or read so far this turn (the whole list each time). */
+  onWebSources?: (webSources: WebSource[]) => void;
+  /** A piece of the model's reasoning, as it streams. */
+  onReasoning?: (text: string) => void;
 };
 
 export type AgentLoopResult = {
   finalContent: string;
   steps: AgentStep[];
   sources: Source[];
+  webSources: WebSource[];
   rerankMethod: RerankResultMethod | null;
   llmCallCount: number;
   /** Tokens sent in the turn's largest request, as reported by OpenRouter. */
@@ -67,6 +73,7 @@ type ToolOutcome = {
   success: boolean;
   result: unknown;
   sources?: Source[];
+  webSources?: WebSource[];
   rerankMethod?: RerankResultMethod;
 };
 
@@ -77,6 +84,7 @@ type ToolOutcome = {
 class SourceRegistry {
   private byChunkId = new Map<number, number>();
   private list: Source[] = [];
+  private webSources: WebSource[] = [];
 
   register(sources: Source[]): number[] {
     return sources.map((source) => {
@@ -89,8 +97,31 @@ class SourceRegistry {
     });
   }
 
+  registerWeb(sources: WebSource[]) {
+    for (const source of sources) {
+      const existing = this.webSources.findIndex((s) => s.url === source.url);
+      if (existing < 0) {
+        this.webSources.push(source);
+        continue;
+      }
+      // A page that was read stays marked read when a later search lists
+      // it again, and keeps its better metadata.
+      const prev = this.webSources[existing];
+      this.webSources[existing] = {
+        ...prev,
+        ...source,
+        title: source.read ? source.title : prev.title || source.title,
+        read: prev.read || source.read,
+      };
+    }
+  }
+
   getAll(): Source[] {
     return this.list;
+  }
+
+  getWebSources(): WebSource[] {
+    return this.webSources;
   }
 }
 
@@ -107,6 +138,67 @@ function renumberSearchResult(result: unknown, globalIndices: number[]): unknown
   return result;
 }
 
+function stripWebIndices(result: unknown): unknown {
+  if (result && typeof result === "object" && Array.isArray((result as any).results)) {
+    return {
+      ...(result as any),
+      results: (result as any).results.map(({ index: _index, ...r }: any) => r),
+    };
+  }
+  return result;
+}
+
+/**
+ * Keeps one tool result within `maxChars` of JSON, so a single page or
+ * search can't fill a small context window: a long `content` (a web page)
+ * is shortened, a `results` list keeps its best entries, anything else is
+ * cut as text. Results already small enough are returned unchanged.
+ */
+export function capToolResult(result: unknown, maxChars: number): unknown {
+  const json = JSON.stringify(result) ?? "";
+  if (json.length <= maxChars) return result;
+  const note = "Shortened to fit the model's context window.";
+  if (result && typeof result === "object" && !Array.isArray(result)) {
+    const r = result as Record<string, unknown>;
+    if (typeof r.content === "string") {
+      const room = Math.max(200, maxChars - (json.length - r.content.length) - 80);
+      return { ...r, content: r.content.slice(0, room), truncated: true, note };
+    }
+    if (Array.isArray(r.results)) {
+      const kept: unknown[] = [];
+      for (const item of r.results) {
+        if (JSON.stringify({ ...r, results: [...kept, item] }).length > maxChars - 80) break;
+        kept.push(item);
+      }
+      if (kept.length > 0) return { ...r, results: kept, note: `${note} ${r.results.length - kept.length} lower-ranked results left out.` };
+    }
+  }
+  return { truncated: true, note, text: json.slice(0, Math.max(200, maxChars - 120)) };
+}
+
+const OMITTED_RESULT =
+  "[This older tool result was removed to fit the model's context window. Call the tool again if you still need it.]";
+
+/**
+ * Replaces the oldest tool results with a short note until the request
+ * fits in `limitTokens` (the fixed prompt and tools are `fixedTokens` of
+ * it). Returns null when nothing needed removing.
+ */
+export function trimToolResults(messages: any[], fixedTokens: number, limitTokens: number): any[] | null {
+  const size = (list: any[]) => fixedTokens + estimateTokens(JSON.stringify(list));
+  if (size(messages) <= limitTokens) return null;
+  const trimmed = messages.map((m) => ({ ...m, content: Array.isArray(m.content) ? [...m.content] : m.content }));
+  // Never the latest message: the model needs the result it just asked for.
+  for (let i = 0; i < trimmed.length - 1 && size(trimmed) > limitTokens; i++) {
+    const m = trimmed[i];
+    if (m.role !== "tool" || !Array.isArray(m.content)) continue;
+    m.content = m.content.map((part: any) =>
+      part?.type === "tool-result" ? { ...part, output: { type: "text", value: OMITTED_RESULT } } : part
+    );
+  }
+  return trimmed;
+}
+
 async function logToolCall(chatId: string, toolName: string, success: boolean, durationMs: number) {
   try {
     const db = getDb();
@@ -116,7 +208,12 @@ async function logToolCall(chatId: string, toolName: string, success: boolean, d
   }
 }
 
-type AgentLoopOptions = { documentIds?: string[]; abortSignal?: AbortSignal };
+type AgentLoopOptions = {
+  documentIds?: string[];
+  abortSignal?: AbortSignal;
+  deepThinking?: boolean;
+  deepResearch?: boolean;
+};
 
 export async function runAgentLoop(
   query: string,
@@ -138,6 +235,33 @@ export async function runAgentLoop(
   }
 }
 
+const DEEP_THINKING_PROMPT = `Deep thinking is on: the user wants a careful, well-reasoned answer more than a fast one.
+
+Before answering, work through the problem privately: restate what is actually being asked and what a sufficient answer looks like, break it into parts, and note the assumptions and edge cases that could change the answer. Use tools to check facts rather than assuming them. Recheck every calculation, date, name and figure, and confirm each citation really supports the sentence it is attached to. If something doesn't hold up, fix it before you answer.
+
+The final answer stays focused on the question: lead with the conclusion, then the reasoning that supports it. Say plainly where the evidence is thin or where you are inferring rather than reading it in a source.`;
+
+function deepResearchPrompt(webAvailable: boolean, maxToolCalls: number): string {
+  const gather = webAvailable
+    ? `Gather evidence from both the user's documents (search_documents) and the web (web_search). Search results are only leads: open the 2–4 most promising pages with fetch_web_page and read them before relying on them. Prefer primary, official and academic sources, and note when a page is undated or may be out of date.`
+    : `Web search isn't set up in this app, so research the user's documents only (list_documents, search_documents), and say in the report that no web sources were consulted.`;
+  return `Deep research is on: the user wants a thorough, well-sourced report, not a quick answer.
+
+You can make up to ${maxToolCalls} tool calls this turn; plan to use most of them, and save none for the end (when the budget runs out you'll be asked for the report).
+
+1. Plan privately: break the question into 3–6 sub-questions that together answer it.
+2. ${gather}
+3. Use genuinely different queries for different sub-questions; never repeat a near-identical search.
+4. Cross-check: where sources disagree, say so and say which is more credible and why.
+5. Write the report:
+   - Start with a short **Summary** (2–4 sentences) that answers the question directly.
+   - Then **Findings**, one section per sub-question, each claim cited: documents as [n], web pages as markdown links.
+   - End with **Gaps and caveats**: what you couldn't verify, conflicting evidence, and what to check next.
+Don't pad the report: if the evidence is thin, a short report that says so is better than a long one.`;
+}
+
+const BUDGET_EXHAUSTED_NOTE = `The tool-call budget for this turn is used up. Don't call any more tools: write your final answer now from what you've already found, and mention anything you couldn't check.`;
+
 async function runAgentTurn(
   query: string,
   history: { role: "user" | "assistant"; content: string }[],
@@ -149,7 +273,11 @@ async function runAgentTurn(
   options: AgentLoopOptions,
   mcp: { tools: McpAgentTool[]; failures: { server: string; error: string }[] }
 ): Promise<AgentLoopResult> {
-  const model = getAgentModel(settings.openrouterModel);
+  // The two are mutually exclusive in the UI; if a client sends both,
+  // research (the superset) wins.
+  const deepResearch = options.deepResearch ?? false;
+  const deepThinking = (options.deepThinking ?? false) && !deepResearch;
+  const model = getAgentModel(settings, deepThinking || deepResearch ? { reasoning: { effort: "high" } } : {});
   const [customTools, connections] = await Promise.all([loadEnabledCustomTools(), loadConnections()]);
   const builtinDefs = getAvailableBuiltinTools(settings);
 
@@ -158,9 +286,21 @@ async function runAgentTurn(
   const scopeSection = options.documentIds?.length
     ? `\n\nThe user limited this question to ${options.documentIds.length} specific document(s); search_documents only searches those.`
     : "";
+  const maxSteps = deepResearch ? Math.max(settings.agentMaxSteps, 16) : settings.agentMaxSteps;
+  // Sized to the model's window (small for local models): how big one tool
+  // result may be, and how big a whole request may grow.
+  const limits = await contextLimitsFor(settings);
+  const toolResultMaxChars = Math.min(Math.max(Math.floor(limits.windowTokens * 3.5 * 0.2), 1_500), 60_000);
+  const requestLimitTokens = limits.windowTokens - answerReserveTokens(limits.windowTokens);
+  const webAvailable = builtinDefs.some((d) => d.function.name === "web_search");
+  const deepInstructions = deepResearch
+    ? deepResearchPrompt(webAvailable, maxSteps)
+    : deepThinking
+      ? DEEP_THINKING_PROMPT
+      : "";
   const systemPrompt = summary
-    ? `${AGENT_SYSTEM_PROMPT}${scopeSection}\n\n${memorySection}\n\nEarlier conversation summary, for context:\n${summary}`
-    : `${AGENT_SYSTEM_PROMPT}${scopeSection}\n\n${memorySection}`;
+    ? `${AGENT_SYSTEM_PROMPT}${scopeSection}\n\n${memorySection}\n\nEarlier conversation summary, for context:\n${summary}${deepInstructions ? `\n\n${deepInstructions}` : ""}`
+    : `${AGENT_SYSTEM_PROMPT}${scopeSection}\n\n${memorySection}${deepInstructions ? `\n\n${deepInstructions}` : ""}`;
 
   const steps: AgentStep[] = [];
   // Shown in the Thinking panel and saved with the message.
@@ -174,7 +314,34 @@ async function runAgentTurn(
   }
   const sourceRegistry = new SourceRegistry();
   let rerankMethod: RerankResultMethod | null = null;
-  const maxSteps = settings.agentMaxSteps;
+  // For Deep research's progress line.
+  let searchCount = 0;
+  let pagesRead = 0;
+  function progressStage() {
+    if (deepResearch) {
+      const parts = [
+        `${searchCount} search${searchCount === 1 ? "" : "es"}`,
+        `${pagesRead} page${pagesRead === 1 ? "" : "s"} read`,
+        `${toolCallsUsed} of ${maxSteps} steps`,
+      ];
+      callbacks.onStage("deep_research", parts.join(" · "));
+    } else {
+      callbacks.onStage("thinking", `${toolCallsUsed} of ${maxSteps} tool calls used`);
+    }
+  }
+
+  // The model's reasoning streams in per round; it's kept as a step (shown
+  // in the Thinking panel, saved with the message) once the round moves
+  // on to a tool call or the answer.
+  let reasoningBuffer = "";
+  function flushReasoning() {
+    const content = reasoningBuffer.trim();
+    reasoningBuffer = "";
+    if (!content) return;
+    const step: AgentStep = { type: "reasoning", content };
+    steps.push(step);
+    callbacks.onStep(step);
+  }
 
   // The cap is enforced per *tool call*, not per LLM round-trip, inside
   // each tool's own execute() below — a single round can legally request
@@ -203,6 +370,7 @@ async function runAgentTurn(
     return async (rawInput: unknown) => {
       const args = (rawInput && typeof rawInput === "object" ? rawInput : {}) as Record<string, unknown>;
 
+      flushReasoning();
       const callStep: AgentStep = {
         type: "tool_call",
         id: `${name}-${steps.length}-${Date.now()}`,
@@ -258,7 +426,21 @@ async function runAgentTurn(
         // clickable as soon as it starts streaming.
         callbacks.onSources(sourceRegistry.getAll(), rerankMethod);
       }
+      if (outcome.webSources && outcome.webSources.length > 0) {
+        // Web results are collected, but kept out of the [n] numbering:
+        // [n] opens a *document* source in the UI, so a web result
+        // numbered [1] would open document source 1. The model cites web
+        // pages as markdown links instead (see AGENT_SYSTEM_PROMPT).
+        sourceRegistry.registerWeb(outcome.webSources);
+        displayResult = stripWebIndices(outcome.result);
+        callbacks.onWebSources?.(sourceRegistry.getWebSources());
+      }
+      if (!cached && outcome.success) {
+        if (name === "search_documents" || name === "web_search") searchCount++;
+        if (name === "fetch_web_page") pagesRead++;
+      }
 
+      displayResult = capToolResult(displayResult, toolResultMaxChars);
       const resultForModel = cached
         ? { note: "Identical call already made this turn — reusing that result.", result: displayResult }
         : displayResult;
@@ -273,7 +455,7 @@ async function runAgentTurn(
       };
       steps.push(resultStep);
       callbacks.onStep(resultStep);
-      callbacks.onStage("thinking", `${toolCallsUsed} of ${maxSteps} tool calls used`);
+      progressStage();
 
       return resultForModel;
     };
@@ -316,7 +498,14 @@ async function runAgentTurn(
     });
   }
 
-  callbacks.onStage("thinking", `0 of ${maxSteps} tool calls used`);
+  progressStage();
+
+  // The part of every request that isn't messages: instructions plus the
+  // tool definitions, which are re-sent each round.
+  const toolDefinitionsTokens = estimateTokens(
+    JSON.stringify(Object.values(toolMap).map((t: any) => [t.description, t.inputSchema?.jsonSchema]))
+  );
+  const fixedTokens = estimateTokens(systemPrompt) + toolDefinitionsTokens;
 
   // Timed per LLM round-trip via onStepEnd, since streamText drives all
   // of them internally in one call — this is the only point we get a hook
@@ -347,9 +536,9 @@ async function runAgentTurn(
     // "llm_call" duration (by fast-forwarding lastRoundEndedAt past it),
     // recorded as its own "rate_limit_wait" entry instead — otherwise a
     // long queue wait would masquerade as slow model latency on the chart.
-    prepareStep: async () => {
+    prepareStep: async ({ messages }: { messages: any[] }) => {
       const waitStartedAt = Date.now();
-      await openrouterLimiter.waitForSlot(settings.openrouterPerMinuteCap, (waitMs) =>
+      if (!settings.localLlm) await openrouterLimiter.waitForSlot(settings.openrouterPerMinuteCap, (waitMs) =>
         callbacks.onStage("rate_limited", `waiting ${Math.ceil(waitMs / 1000)}s for OpenRouter's rate limit`)
       );
       const actuallyWaitedMs = Date.now() - waitStartedAt;
@@ -357,7 +546,24 @@ async function runAgentTurn(
         timing.record("rate_limit_wait", actuallyWaitedMs);
         lastRoundEndedAt += actuallyWaitedMs;
       }
-      return undefined;
+      // Budget used up: this round must be the answer. Without this the
+      // model can keep asking for tools (each "skipped") until the round
+      // backstop ends the turn with no answer at all. The tools stay
+      // declared (some providers reject tool history without them); the
+      // model is just not allowed to call one.
+      // Too big for the window (a small local model, or many large tool
+      // results): drop the oldest results first. If it still doesn't fit,
+      // this round must answer from what's already there.
+      const trimmed = trimToolResults(messages, fixedTokens, requestLimitTokens);
+      const stillTooBig = trimmed !== null && trimToolResults(trimmed, fixedTokens, requestLimitTokens) !== null;
+      if (toolCallsUsed >= maxSteps || stillTooBig) {
+        return {
+          toolChoice: "none" as const,
+          instructions: `${systemPrompt}\n\n${BUDGET_EXHAUSTED_NOTE}`,
+          ...(trimmed && { messages: trimmed }),
+        };
+      }
+      return trimmed ? { messages: trimmed } : undefined;
     },
     // Errors arrive as "error" parts in fullStream below, which rethrows
     // them; the SDK's default handler would only log them a second time.
@@ -392,6 +598,7 @@ async function runAgentTurn(
   let roundText = "";
   try {
     for await (const part of result.fullStream) {
+      if (part.type !== "reasoning-delta" && reasoningBuffer && part.type !== "reasoning-start") flushReasoning();
       if (part.type === "start-step") {
         streamedThisRound = false;
         roundText = "";
@@ -400,6 +607,11 @@ async function runAgentTurn(
         streamedThisRound = true;
         roundText += part.text;
         callbacks.onToken(part.text);
+      } else if (part.type === "reasoning-delta") {
+        // Shown live under "Thinking", kept as a step, never part of the answer.
+        if (!reasoningBuffer) callbacks.onStage("reasoning");
+        reasoningBuffer += part.text;
+        callbacks.onReasoning?.(part.text);
       } else if (part.type === "finish-step") {
         if (part.finishReason === "tool-calls" && streamedThisRound) {
           callbacks.onTokenReset();
@@ -415,14 +627,17 @@ async function runAgentTurn(
     if (!options.abortSignal?.aborted) throw err;
   }
 
+  flushReasoning();
+
   if (options.abortSignal?.aborted) {
     // result.steps/result.text never settle normally after an abort, so
     // the round counter from onStepEnd stands in for the call count.
-    for (let i = 0; i < completedRounds; i++) logApiCall("openrouter", "agent_step");
+    for (let i = 0; i < completedRounds; i++) logApiCall(settings.localLlm ? "local" : "openrouter", "agent_step");
     return {
       finalContent: roundText,
       steps,
       sources: sourceRegistry.getAll(),
+      webSources: sourceRegistry.getWebSources(),
       rerankMethod,
       llmCallCount: completedRounds,
       promptTokens: null,
@@ -437,7 +652,7 @@ async function runAgentTurn(
   // answer) — keeps the Ledger's "Answers generated" stat accurate.
   for (const step of resultSteps) {
     const isFinalStep = !step.toolCalls || step.toolCalls.length === 0;
-    logApiCall("openrouter", isFinalStep ? "chat_completion" : "agent_step", {
+    logApiCall(settings.localLlm ? "local" : "openrouter", isFinalStep ? "chat_completion" : "agent_step", {
       tokensUsed: step.usage?.totalTokens,
     });
   }
@@ -460,6 +675,7 @@ async function runAgentTurn(
     finalContent,
     steps,
     sources: sourceRegistry.getAll(),
+    webSources: sourceRegistry.getWebSources(),
     rerankMethod,
     llmCallCount: resultSteps.length,
     promptTokens,

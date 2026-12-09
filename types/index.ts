@@ -20,6 +20,21 @@ export type Source = {
   chunkIndex?: number;
 };
 
+export type WebSource = {
+  kind: "web";
+  title: string;
+  url: string;
+  siteName?: string | null;
+  author?: string | null;
+  retrievedAt: string;
+  publishedAt?: string | null;
+  snippet?: string;
+  content?: string;
+  relevanceScore?: number;
+  /** The agent read the whole page (fetch_web_page), not just a search snippet. */
+  read?: boolean;
+};
+
 export type RerankResultMethod = "cohere" | "bm25" | "vector";
 
 export type { CitationCheck, CitationIssue } from "@/lib/rag/citation-check";
@@ -27,6 +42,8 @@ import type { CitationCheck } from "@/lib/rag/citation-check";
 
 export type AgentStep =
   | { type: "message"; content: string }
+  /** The model's own reasoning for one round (Deep thinking / Deep research). */
+  | { type: "reasoning"; content: string }
   | { type: "tool_call"; id: string; name: string; arguments: Record<string, unknown> }
   | { type: "tool_result"; id: string; name: string; result: string; success: boolean; durationMs: number };
 
@@ -35,9 +52,13 @@ export type ChatMessage = {
   role: ChatRole;
   content: string;
   mode?: ChatMode;
+  agentOptions?: AgentOptions;
   sources?: Source[];
+  webSources?: WebSource[];
   rerankMethod?: RerankResultMethod | string;
   agentSteps?: AgentStep[];
+  /** Reasoning streaming in for the current round; cleared when the round ends. */
+  liveReasoning?: string;
   apiCallCount?: number;
   durationMs?: number;
   createdAt?: string;
@@ -66,6 +87,8 @@ export type DocumentRecord = {
   stage?: string | null;
   progressDone?: number;
   progressTotal?: number;
+  /** Set when the document was added from a web page. */
+  sourceUrl?: string | null;
   createdAt: string;
 };
 
@@ -112,8 +135,26 @@ export type AppSettings = AppLimits & {
   queryOptimization: QueryOptimizationMode;
   rerankMethod: RerankMode;
   openrouterModel: string;
+  localLlm: { baseUrl: string; model: string } | null;
   searxngBaseUrl: string | null;
   whisperModel: string;
+};
+
+// Per-conversation agent controls, sent by the client and persisted on the
+// chat message when Agent mode is active. Deep Thinking asks the underlying
+// provider for higher-order reasoning and adds an application-level check;
+// Deep Research runs a broader source-checking research workflow.
+export type AgentOptions = {
+  deepThinking: boolean;
+  deepResearch: boolean;
+};
+
+export type AgentThinkingMode = "standard" | "deep";
+export type DeepResearchMode = "off" | "deep";
+
+export type AgentResearchRunOptions = {
+  deepThinking: boolean;
+  deepResearch: boolean;
 };
 
 export type ProviderConfigured = {
@@ -182,6 +223,8 @@ export type StoredChatMessage = {
   editGroupId: string | null;
   citationCheck?: CitationCheck | null;
   documentScope?: DocumentScopeEntry[] | null;
+  agentOptions?: AgentOptions | null;
+  webSources?: WebSource[] | null;
   createdAt: string;
 };
 
@@ -277,6 +320,7 @@ export type ToolUsageRow = {
 };
 
 export type ModelToolCheck = {
+  local?: boolean;
   modelId: string;
   isAutoRouter: boolean;
   supportsTools: boolean | null;

@@ -5,7 +5,7 @@ import ReactMarkdown from "react-markdown";
 import remarkMath from "remark-math";
 import remarkGfm from "remark-gfm";
 import rehypeKatex from "rehype-katex";
-import { ChevronDown, ChevronRight, Wrench, CheckCircle2, XCircle, MessageCircle } from "lucide-react";
+import { Brain, ChevronDown, ChevronRight, Wrench, CheckCircle2, XCircle, MessageCircle } from "lucide-react";
 import type { AgentStep } from "@/types";
 import { normalizeMathDelimiters } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
@@ -23,6 +23,10 @@ function StepRow({ step }: { step: AgentStep }) {
         </div>
       </div>
     );
+  }
+
+  if (step.type === "reasoning") {
+    return <ReasoningRow content={step.content} />;
   }
 
   if (step.type === "tool_call") {
@@ -54,12 +58,56 @@ function StepRow({ step }: { step: AgentStep }) {
   );
 }
 
+/** One round of the model's reasoning: a two-line preview that expands. */
+function ReasoningRow({ content }: { content: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="flex items-start gap-2 py-1">
+      <Brain size={13} className="text-paper-400 mt-0.5 shrink-0" />
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className={cn(
+          "text-left text-xs italic text-paper-400 leading-relaxed whitespace-pre-wrap hover:text-paper-300 transition-colors",
+          !open && "line-clamp-2"
+        )}
+        title={open ? "Collapse" : "Show all reasoning"}
+      >
+        {content}
+      </button>
+    </div>
+  );
+}
+
+/** Reasoning as it streams in: the latest few lines, fading in from the top. */
+export function LiveReasoning({ text }: { text: string }) {
+  const tail = text.length > 600 ? `…${text.slice(-600)}` : text;
+  return (
+    <div className="mb-3 flex items-start gap-2 rounded-lg border border-ink-600 bg-ink-800/60 px-3 py-2">
+      <Brain size={13} className="text-brass-300 mt-0.5 shrink-0 animate-pulse" />
+      <p
+        className="text-xs italic text-paper-400 leading-relaxed whitespace-pre-wrap max-h-24 overflow-hidden flex flex-col justify-end"
+        style={{ maskImage: "linear-gradient(to bottom, transparent, black 40%)" }}
+      >
+        {tail}
+      </p>
+    </div>
+  );
+}
+
 export function AgentSteps({ steps, live }: { steps: AgentStep[]; live?: boolean }) {
   const [expanded, setExpanded] = useState(!!live);
 
   if (steps.length === 0) return null;
 
   const toolCallCount = steps.filter((s) => s.type === "tool_call").length;
+  const reasoned = steps.some((s) => s.type === "reasoning");
+  const summary =
+    toolCallCount > 0
+      ? `${toolCallCount} tool call${toolCallCount === 1 ? "" : "s"}${reasoned ? ", with reasoning" : ""}`
+      : reasoned
+        ? "reasoning"
+        : `${steps.length} note${steps.length === 1 ? "" : "s"}`;
 
   return (
     <div className="mb-3 rounded-lg border border-ink-600 bg-ink-800/60 overflow-hidden">
@@ -68,7 +116,7 @@ export function AgentSteps({ steps, live }: { steps: AgentStep[]; live?: boolean
         className="w-full flex items-center gap-1.5 px-3 py-1.5 text-xs text-paper-400 hover:text-paper-200 transition-colors"
       >
         {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-        {live ? "Thinking..." : `Thinking (${toolCallCount} tool call${toolCallCount === 1 ? "" : "s"})`}
+        {live ? "Thinking..." : `Thinking (${summary})`}
       </button>
       {expanded && (
         <div className="px-3 pb-2.5 pt-0.5 border-t border-ink-700/60">

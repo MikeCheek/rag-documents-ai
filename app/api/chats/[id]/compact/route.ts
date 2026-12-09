@@ -20,7 +20,7 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
 
     const result = await compactChat(params.id, { force: true });
     const settings = await getSettings();
-    const context = await getContextUsage(params.id, settings.openrouterModel);
+    const context = await getContextUsage(params.id, settings);
     return NextResponse.json({ ...result, context });
   } catch (err) {
     return NextResponse.json({ error: describeError(err, "Compaction failed") }, { status: 500 });

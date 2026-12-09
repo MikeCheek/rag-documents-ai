@@ -29,6 +29,7 @@ export async function getSettings(): Promise<AppSettings> {
       openrouterDailyCap: row.openrouterDailyCap,
       agentMaxSteps: row.agentMaxSteps,
       openrouterModel: row.openrouterModel,
+      localLlm: row.localLlm,
       searxngBaseUrl: row.searxngBaseUrl,
       whisperModel: row.whisperModel,
       queryOptimization: row.queryOptimization as QueryOptimizationMode,
@@ -47,6 +48,7 @@ export async function getSettings(): Promise<AppSettings> {
     queryOptimization: "local",
     rerankMethod: process.env.COHERE_API_KEY ? "cohere" : "bm25",
     openrouterModel: process.env.OPENROUTER_MODEL || "openrouter/free",
+    localLlm: null,
     searxngBaseUrl: process.env.SEARXNG_BASE_URL?.trim() || null,
     whisperModel: DEFAULT_WHISPER_MODEL,
   };
@@ -89,13 +91,19 @@ export async function updateSettings(patch: Partial<AppSettings>): Promise<AppSe
   const current = await getSettings();
   const next = { ...current, ...patch };
 
-  await db
+  const [row] = await db
     .insert(settingsTable)
     .values({ id: 1, ...next })
     .onConflictDoUpdate({
       target: settingsTable.id,
-      set: { ...next, updatedAt: new Date() },
-    });
+      set: { ...patch, updatedAt: new Date() },
+    })
+    .returning();
 
-  return next;
+  const { id, updatedAt, ...saved } = row;
+  return {
+    ...saved,
+    queryOptimization: saved.queryOptimization as QueryOptimizationMode,
+    rerankMethod: saved.rerankMethod as RerankMode,
+  };
 }

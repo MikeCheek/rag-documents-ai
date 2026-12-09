@@ -79,7 +79,10 @@ export function TopNav() {
         <nav className="flex items-center gap-1 overflow-x-auto">
           {NAV_ITEMS.map((item) => {
             // "/chat/<id>" is still the Chat tab.
-            const active = pathname === item.href || (item.href === "/" && !!pathname?.startsWith("/chat/"));
+            const active =
+              pathname === item.href ||
+              (item.href === "/" && !!pathname?.startsWith("/chat/")) ||
+              (item.href !== "/" && !!pathname?.startsWith(`${item.href}/`));
             const Icon = item.icon;
             return (
               <Link

@@ -221,8 +221,8 @@ export function LocalUsageCard({ usage, model }: { usage: ProviderUsage; model?:
   return (
     <div className="rounded-lg border border-ink-600 bg-ink-800 p-5 flex flex-col gap-4">
       <div>
-        <p className="text-sm text-paper-200 font-medium">Local embeddings</p>
-        {model && <p className="text-xs text-paper-400 mt-0.5">{model.replace("/", " / ")}</p>}
+        <p className="text-sm text-paper-200 font-medium">Local model calls</p>
+        {model && <p className="text-xs text-paper-400 mt-0.5">Embeddings: {model}</p>}
       </div>
 
       <div className="grid grid-cols-3 gap-3 text-center">
@@ -241,7 +241,7 @@ export function LocalUsageCard({ usage, model }: { usage: ProviderUsage; model?:
       </div>
 
       <p className="text-[11px] text-paper-400 leading-relaxed pt-1 border-t border-ink-600">
-        No API key and no rate limit — this runs inside your own Node process.
+        Includes embeddings and calls to the local LLM.
       </p>
     </div>
   );

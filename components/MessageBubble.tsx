@@ -13,10 +13,11 @@ import { MermaidDiagram } from "./rich/MermaidDiagram";
 import { CodeBlock } from "./rich/CodeBlock";
 import "highlight.js/styles/github-dark.css";
 import { AlertTriangle, Bot, BookOpen, Clock, Copy, Check, Pencil, ChevronLeft, ChevronRight, Library, Shrink } from "lucide-react";
-import type { ChatMessage, CitationCheck, Source } from "@/types";
+import type { AgentOptions, ChatMessage, CitationCheck, Source, WebSource } from "@/types";
 import { normalizeMathDelimiters } from "@/lib/markdown";
 import { PipelineStatus } from "./PipelineStatus";
-import { AgentSteps } from "./AgentSteps";
+import { AgentSteps, LiveReasoning } from "./AgentSteps";
+import { WebSources, type AddToShelfResult } from "./WebSources";
 import { SpeakButton } from "./SpeakButton";
 import { cn, formatDuration, formatClockTime, formatPages } from "@/lib/utils";
 import "katex/dist/katex.min.css";
@@ -85,19 +86,29 @@ function ModeBadge({
   apiCallCount,
   durationMs,
   createdAt,
+  agentOptions,
 }: {
   mode: "rag" | "agent";
   apiCallCount?: number;
   durationMs?: number;
   createdAt?: string;
+  agentOptions?: AgentOptions | null;
 }) {
   const isAgent = mode === "agent";
+  const deepThinking = agentOptions?.deepThinking ?? false;
+  const deepResearch = agentOptions?.deepResearch ?? false;
   return (
     <div className="flex items-center gap-2.5 mb-1.5 text-[10px] uppercase tracking-wide text-paper-400 flex-wrap">
       <span className="flex items-center gap-1">
         {isAgent ? <Bot size={11} className="text-brass-300" /> : <BookOpen size={11} />}
         {isAgent ? "Agent" : "RAG"}
       </span>
+      {isAgent && deepThinking && (
+        <span className="normal-case text-brass-300/90">Deep thinking</span>
+      )}
+      {isAgent && deepResearch && (
+        <span className="normal-case text-teal-400">Deep research</span>
+      )}
       {typeof apiCallCount === "number" && (
         <span className="normal-case text-paper-400/80">
           {apiCallCount} LLM call{apiCallCount === 1 ? "" : "s"}
@@ -134,7 +145,11 @@ function AgentStageLine({ stage, detail }: { stage: string; detail?: string }) {
     );
   }
   const label =
-    stage === "calling_tool"
+    stage === "reasoning"
+      ? "Reasoning..."
+      : stage === "deep_research"
+      ? `Researching${detail ? ` · ${detail}` : ""}...`
+      : stage === "calling_tool"
       ? `Calling ${detail}...`
       : stage === "generating"
       ? "Writing answer..."
@@ -157,6 +172,8 @@ export function MessageBubble({
   onNextVersion,
   isSpeaking,
   onToggleSpeak,
+  isOnShelf,
+  onAddToShelf,
 }: {
   message: ChatMessage;
   onCiteClick: (index: number) => void;
@@ -172,6 +189,8 @@ export function MessageBubble({
   onNextVersion?: () => void;
   isSpeaking?: boolean;
   onToggleSpeak?: () => void;
+  isOnShelf?: (url: string) => boolean;
+  onAddToShelf?: (source: WebSource) => Promise<AddToShelfResult>;
 }) {
   const isUser = message.role === "user";
   const editRef = useRef<HTMLTextAreaElement>(null);
@@ -292,7 +311,8 @@ export function MessageBubble({
   const isAgent = message.mode === "agent";
   const agentSteps = message.agentSteps ?? [];
   const hasSteps = agentSteps.length > 0;
-  const showStageOnly = message.isStreaming && !message.content && !hasSteps && message.stage;
+  const showStageOnly =
+    message.isStreaming && !message.content && !hasSteps && !message.liveReasoning && message.stage;
   const sourceCount = message.sources?.length ?? 0;
 
   const components: Components = {
@@ -369,6 +389,7 @@ export function MessageBubble({
                   apiCallCount={message.apiCallCount}
                   durationMs={message.durationMs}
                   createdAt={message.createdAt}
+                  agentOptions={message.agentOptions}
                 />
               )}
 
@@ -382,6 +403,10 @@ export function MessageBubble({
                 <>
                   {isAgent && hasSteps && (
                     <AgentSteps steps={agentSteps} live={message.isStreaming} />
+                  )}
+
+                  {isAgent && message.isStreaming && message.liveReasoning && (
+                    <LiveReasoning text={message.liveReasoning} />
                   )}
 
                   {isAgent && message.isStreaming && !message.content && message.stage && (
@@ -440,6 +465,15 @@ export function MessageBubble({
                         );
                       })}
                     </div>
+                  )}
+
+                  {isAgent && message.webSources && message.webSources.length > 0 && onAddToShelf && (
+                    <WebSources
+                      sources={message.webSources}
+                      streaming={message.isStreaming}
+                      isOnShelf={isOnShelf ?? (() => false)}
+                      onAddToShelf={onAddToShelf}
+                    />
                   )}
 
                   {!message.isStreaming && message.citationCheck && message.citationCheck.issues.length > 0 && (

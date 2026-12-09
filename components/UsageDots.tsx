@@ -52,8 +52,8 @@ function computeDots(snapshot: UsageSnapshot): { label: string; state: DotState 
     },
     { label: "Cohere", state: cohereDot },
     {
-      label: "Local embeddings",
-      state: { color: "teal", title: `Local embeddings: ${usage.local.callsToday} calls today, no limit` },
+      label: "Local model calls",
+      state: { color: "teal", title: `Local models: ${usage.local.callsToday} calls today` },
     },
   ];
 }

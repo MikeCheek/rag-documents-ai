@@ -6,6 +6,8 @@ import { pagesNeedingOcr } from "@/lib/rag/ocr";
 import { enqueueJob } from "@/lib/jobs/queue";
 import { createEventStream } from "@/lib/stream";
 import { describeError } from "@/lib/db-errors";
+import { serializeDocument as serializeDoc } from "@/lib/rag/document-record";
+import { saveOriginalFile } from "@/lib/rag/document-files";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -77,6 +79,7 @@ export async function POST(req: NextRequest) {
             throw new Error("No extractable text was found in this file.");
           }
 
+          await saveOriginalFile(doc.id, file.name, buffer);
           await enqueueJob({
             type: "ingest",
             documentId: doc.id,
@@ -112,21 +115,4 @@ export async function POST(req: NextRequest) {
       "Cache-Control": "no-cache",
     },
   });
-}
-
-function serializeDoc(doc: any) {
-  return {
-    id: doc.id,
-    name: doc.name,
-    fileType: doc.fileType,
-    status: doc.status,
-    error: doc.error,
-    chunkCount: doc.chunkCount,
-    charCount: doc.charCount,
-    language: doc.language,
-    stage: doc.stage,
-    progressDone: doc.progressDone,
-    progressTotal: doc.progressTotal,
-    createdAt: doc.createdAt,
-  };
 }

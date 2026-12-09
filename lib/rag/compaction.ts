@@ -1,6 +1,6 @@
 import { and, asc, eq, gt } from "drizzle-orm";
 import { getDb, chatsTable, chatMessagesTable } from "@/db";
-import { getOpenRouter } from "./clients";
+import { getLlmClient } from "./clients";
 import { getSettings } from "./settings";
 import { logApiCall } from "./usage";
 import { openrouterLimiter } from "./rate-limiter";
@@ -105,7 +105,7 @@ async function runCompaction(chatId: string, options: CompactOptions): Promise<C
   if (!chat) return none;
 
   const settings = await getSettings();
-  const limits = await contextLimitsFor(settings.openrouterModel);
+  const limits = await contextLimitsFor(settings);
 
   const messages = await db
     .select({ id: chatMessagesTable.id, role: chatMessagesTable.role, content: chatMessagesTable.content })
@@ -133,7 +133,7 @@ async function runCompaction(chatId: string, options: CompactOptions): Promise<C
   const batchTokens = Math.max(2_000, Math.min(Math.floor(limits.windowTokens * 0.5) - summaryTokens, 24_000));
   const maxMessageChars = Math.floor(batchTokens * 3.5 * 0.9);
 
-  const openrouter = getOpenRouter();
+  const llm = getLlmClient(settings);
   let summary = chat.summary;
   let llmCalls = 0;
   let folded = 0;
@@ -146,10 +146,10 @@ async function runCompaction(chatId: string, options: CompactOptions): Promise<C
       })
       .join("\n\n");
 
-    await openrouterLimiter.waitForSlot(settings.openrouterPerMinuteCap);
-    const response = await openrouter.chat.completions.create(
+    if (!settings.localLlm) await openrouterLimiter.waitForSlot(settings.openrouterPerMinuteCap);
+    const response = await llm.chat.completions.create(
       {
-        model: settings.openrouterModel,
+        model: settings.localLlm?.model ?? settings.openrouterModel,
         temperature: 0.2,
         messages: [
           { role: "system", content: SUMMARY_SYSTEM_PROMPT(Math.round(summaryTokens * 0.7)) },
@@ -160,7 +160,7 @@ async function runCompaction(chatId: string, options: CompactOptions): Promise<C
       { signal: options.abortSignal }
     );
     llmCalls++;
-    logApiCall("openrouter", "compaction", { tokensUsed: response.usage?.total_tokens });
+    logApiCall(settings.localLlm ? "local" : "openrouter", "compaction", { tokensUsed: response.usage?.total_tokens });
 
     const newSummary = response.choices[0]?.message?.content?.trim();
     if (!newSummary) throw new Error("The model returned an empty summary.");

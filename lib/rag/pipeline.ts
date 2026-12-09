@@ -40,14 +40,14 @@ export async function runRetrievalPipeline(
     // rate-limit queue delay doesn't masquerade as slow model latency in
     // the "optimize_query" stage's duration.
     const waitStartedAt = Date.now();
-    await openrouterLimiter.waitForSlot(settings.openrouterPerMinuteCap, (waitMs) =>
+    if (!settings.localLlm) await openrouterLimiter.waitForSlot(settings.openrouterPerMinuteCap, (waitMs) =>
       onStage("rate_limited", `waiting ${Math.ceil(waitMs / 1000)}s for OpenRouter's rate limit`)
     );
     const actuallyWaitedMs = Date.now() - waitStartedAt;
     if (actuallyWaitedMs > 50) timing.record("rate_limit_wait", actuallyWaitedMs);
 
     searchQuery = await timing.time("optimize_query", () =>
-      getOptimizedQuery(query, history, summary, settings.openrouterModel, options.abortSignal)
+      getOptimizedQuery(query, history, summary, settings, options.abortSignal)
     );
     keywordQuery = searchQuery;
   } else if (settings.queryOptimization === "local") {

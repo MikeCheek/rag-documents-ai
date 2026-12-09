@@ -23,6 +23,7 @@ export async function GET() {
         stage: documentsTable.stage,
         progressDone: documentsTable.progressDone,
         progressTotal: documentsTable.progressTotal,
+        sourceUrl: documentsTable.sourceUrl,
         createdAt: documentsTable.createdAt,
       })
       .from(documentsTable)

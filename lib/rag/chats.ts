@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gt } from "drizzle-orm";
 import { getDb, chatsTable, chatMessagesTable } from "@/db";
-import type { ContextUsage } from "@/types";
+import type { AppSettings, ContextUsage } from "@/types";
 import { contextLimitsFor, conversationTokens } from "./context-budget";
 
 export type HistoryMessage = { role: "user" | "assistant"; content: string };
@@ -56,11 +56,11 @@ export async function loadChatContext(
  * request would take, against the current model's budget for it, plus the
  * real prompt size OpenRouter reported for its last answer.
  */
-export async function getContextUsage(chatId: string, model: string): Promise<ContextUsage> {
+export async function getContextUsage(chatId: string, settings: AppSettings): Promise<ContextUsage> {
   const db = getDb();
   const [{ history, summary }, limits, [last]] = await Promise.all([
     loadChatContext(chatId),
-    contextLimitsFor(model),
+    contextLimitsFor(settings),
     db
       .select({ promptTokens: chatMessagesTable.promptTokens })
       .from(chatMessagesTable)

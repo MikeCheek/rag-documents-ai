@@ -30,7 +30,9 @@ export function AgentModelWarning() {
   if (check.supportsTools === true) return null;
 
   const suggestionText =
-    check.suggestions.length > 0
+    check.local
+      ? "Your local server and model must both support tool calling."
+      : check.suggestions.length > 0
       ? `Free tool-capable models currently available: ${check.suggestions.join(", ")}.`
       : "Couldn't find a confirmed free tool-capable model right now — check the list in Settings, or openrouter.ai/models filtered by \"Tools\" support.";
 

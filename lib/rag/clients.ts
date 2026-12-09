@@ -1,12 +1,29 @@
 import { CohereClient } from "cohere-ai";
 import OpenAI from "openai";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+import type { AppSettings } from "@/types";
+
+type LlmSettings = Pick<AppSettings, "localLlm" | "openrouterModel">;
+
+const localFetch: typeof fetch = (input, init) => fetch(input, { ...init, redirect: "error" });
+
+export function getLlmClient(settings: LlmSettings) {
+  return settings.localLlm ? getLocalLlmClient(settings.localLlm) : getOpenRouter();
+}
+
+export function getLocalLlmClient(config: NonNullable<AppSettings["localLlm"]>) {
+  return new OpenAI({
+    apiKey: process.env.LOCAL_LLM_API_KEY || "local",
+    baseURL: config.baseUrl,
+    fetch: localFetch,
+  });
+}
 
 // Uses the OpenAI SDK, but pointed at OpenRouter's OpenAI-compatible
 // endpoint so any OpenRouter model (including free ones, e.g.
 // "openrouter/free") can be used as the main LLM.
 let _openrouter: OpenAI | null = null;
-export function getOpenRouter() {
+function getOpenRouter() {
   if (_openrouter) return _openrouter;
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
@@ -44,8 +61,39 @@ function getOpenRouterAiSdkProvider() {
   return _openrouterAiSdk;
 }
 
-export function getAgentModel(modelId: string) {
-  return getOpenRouterAiSdkProvider().chat(modelId);
+export type AgentModelReasoning = {
+  effort: "minimal" | "low" | "medium" | "high" | "xhigh" | "none";
+  enabled?: boolean;
+  exclude?: boolean;
+};
+
+export type AgentModelOptions = {
+  reasoning?: AgentModelReasoning;
+};
+
+export function getAgentModel(settings: LlmSettings, options: AgentModelOptions = {}) {
+  const reasoning = options.reasoning;
+  const reasoningSettings = reasoning
+    ? {
+        reasoning: {
+          effort: reasoning.effort,
+          enabled: reasoning.enabled ?? true,
+          // Deliberately false: this app prefers exposing reasoning over
+          // suppressing it.
+          exclude: reasoning.exclude ?? false,
+        },
+      }
+    : undefined;
+
+  const chatModel = settings.localLlm
+    ? createOpenRouter({
+        apiKey: process.env.LOCAL_LLM_API_KEY || "local",
+        baseURL: settings.localLlm.baseUrl,
+        fetch: localFetch,
+      }).chat(settings.localLlm.model, reasoningSettings)
+    : getOpenRouterAiSdkProvider().chat(settings.openrouterModel, reasoningSettings);
+
+  return chatModel;
 }
 
 let _cohere: CohereClient | null = null;

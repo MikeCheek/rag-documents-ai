@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { X } from "lucide-react";
+import Link from "next/link";
+import { BookOpen, X } from "lucide-react";
 import type { Source } from "@/types";
 import { cn, formatPages } from "@/lib/utils";
 
@@ -78,6 +79,14 @@ export function SourcesDrawer({
             <p className="text-sm text-paper-300 leading-relaxed line-clamp-6">
               {s.content}
             </p>
+            <Link
+              href={`/shelf/${s.documentId}${typeof s.chunkIndex === "number" ? `?chunk=${s.chunkIndex}` : ""}`}
+              target="_blank"
+              className="mt-2 inline-flex items-center gap-1 text-xs text-paper-400 hover:text-brass-300 transition-colors"
+              title="Read this passage in the full document"
+            >
+              <BookOpen size={12} /> Read in document
+            </Link>
             <div className="mt-3 flex items-center gap-2">
               <div className="h-1 flex-1 rounded-full bg-ink-600 overflow-hidden">
                 <div

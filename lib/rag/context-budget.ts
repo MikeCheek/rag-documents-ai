@@ -8,7 +8,9 @@
 // go over it, older messages are folded into the summary first
 // (lib/rag/compaction.ts), so the request always fits.
 
+import type { AppSettings } from "@/types";
 import { getContextWindow } from "@/lib/agent/model-check";
+import { DEFAULT_LOCAL_CONTEXT_WINDOW, getLocalContextWindow } from "./local-context";
 
 /** Used when the model's window isn't known, e.g. for the openrouter/free auto-router. */
 export const DEFAULT_CONTEXT_WINDOW = 32_768;
@@ -60,8 +62,44 @@ export type ContextLimits = {
   budgetTokens: number;
 };
 
-export async function contextLimitsFor(model: string): Promise<ContextLimits> {
-  const known = await getContextWindow(model);
-  const windowTokens = known ?? DEFAULT_CONTEXT_WINDOW;
+export async function contextLimitsFor(settings: Pick<AppSettings, "localLlm" | "openrouterModel">): Promise<ContextLimits> {
+  const model = settings.localLlm?.model ?? settings.openrouterModel;
+  // A local server is asked for its window; unknown, it's assumed small,
+  // since local servers usually run 8–16K (Local AI Lab's presets do).
+  const known = settings.localLlm ? await getLocalContextWindow(settings.localLlm) : await getContextWindow(model);
+  const windowTokens = known ?? (settings.localLlm ? DEFAULT_LOCAL_CONTEXT_WINDOW : DEFAULT_CONTEXT_WINDOW);
   return { model, windowTokens, windowKnown: known !== null, budgetTokens: conversationBudget(windowTokens) };
+}
+
+/** Room kept free for the answer itself: 15% of the window, 512 to 4,096 tokens. */
+export function answerReserveTokens(windowTokens: number): number {
+  return Math.min(Math.max(Math.round(windowTokens * 0.15), 512), 4_096);
+}
+
+/**
+ * The retrieved passages that fit in `budgetTokens`, in rank order. With
+ * their neighbors first; if that's too much, without neighbors (the
+ * cited passage itself matters more than its surroundings); then the
+ * lowest-ranked passages are dropped. The best one is always kept,
+ * shortened if even it alone doesn't fit. Numbering stays as it was, so
+ * [n] still matches the sources list.
+ */
+export function fitPassages(withNeighbors: string[], plain: string[], budgetTokens: number): string[] {
+  const SEPARATOR_TOKENS = 3;
+  const total = (list: string[]) => list.reduce((n, p) => n + estimateTokens(p) + SEPARATOR_TOKENS, 0);
+  if (total(withNeighbors) <= budgetTokens) return withNeighbors;
+
+  const kept: string[] = [];
+  let used = 0;
+  for (const passage of plain) {
+    const cost = estimateTokens(passage) + SEPARATOR_TOKENS;
+    if (used + cost > budgetTokens) break;
+    kept.push(passage);
+    used += cost;
+  }
+  if (kept.length === 0 && plain.length > 0) {
+    const chars = Math.max(200, Math.floor(budgetTokens * 3.5));
+    kept.push(plain[0].slice(0, chars));
+  }
+  return kept;
 }

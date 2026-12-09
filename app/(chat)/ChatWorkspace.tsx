@@ -109,6 +109,9 @@ export function ChatWorkspace() {
         documents={documents}
         onChatCreated={handleChatCreated}
         onChatTouched={loadChats}
+        onDocumentAdded={(doc) =>
+          setDocuments((prev) => [doc, ...prev.filter((d) => d.id !== doc.id)])
+        }
       />
     </main>
   );

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowUp, BookOpen, Square } from "lucide-react";
 import { DocumentScopePicker } from "./DocumentScopePicker";
 import { ContextGauge } from "./ContextGauge";
+import { ComposerOptionsButton, DeepModeChip } from "./ComposerOptions";
 import type {
   ContextUsage,
   AgentStep,
@@ -14,6 +15,7 @@ import type {
   MessageVersion,
   Source,
   StoredChatMessage,
+  WebSource,
 } from "@/types";
 import { uid } from "@/lib/utils";
 import { toSpeakableText } from "@/lib/voice/speakable-text";
@@ -22,6 +24,18 @@ import { AgentModelWarning } from "./AgentModelWarning";
 import { MessageBubble } from "./MessageBubble";
 import { SourcesDrawer } from "./SourcesDrawer";
 import { VoiceInputButton } from "./VoiceInputButton";
+import type { AddToShelfResult } from "./WebSources";
+
+/** Same page, different #fragment = same page (matches lib/web/import.ts). */
+function normalizeUrl(raw: string): string {
+  try {
+    const url = new URL(raw);
+    url.hash = "";
+    return url.toString();
+  } catch {
+    return raw;
+  }
+}
 
 const EXAMPLE_PROMPTS = [
   "Summarize what my documents cover",
@@ -43,6 +57,8 @@ function storedToChatMessage(m: StoredChatMessage): ChatMessage {
     editGroupId: m.editGroupId ?? undefined,
     citationCheck: m.citationCheck ?? undefined,
     documentScope: m.documentScope ?? undefined,
+    agentOptions: m.agentOptions ?? undefined,
+    webSources: m.webSources ?? undefined,
   };
 }
 
@@ -51,13 +67,18 @@ export function ChatView({
   documents,
   onChatCreated,
   onChatTouched,
+  onDocumentAdded,
 }: {
   chatId: string | null;
   documents: DocumentRecord[];
   onChatCreated: (chat: ChatSummary) => void;
   onChatTouched: () => void;
+  /** A web page was added to the Shelf from an answer's web sources. */
+  onDocumentAdded?: (document: DocumentRecord) => void;
 }) {
-  const { mode } = useMode();
+  const { mode, deepMode } = useMode();
+  // Deep modes only run in Agent mode.
+  const activeDeepMode = mode === "agent" ? deepMode : "off";
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   // The URL named a chat that doesn't exist (deleted, or a mistyped link).
@@ -80,6 +101,7 @@ export function ChatView({
   const [versionsByGroup, setVersionsByGroup] = useState<Record<string, MessageVersion[]>>({});
   const [versionIndexByGroup, setVersionIndexByGroup] = useState<Record<string, number>>({});
   const scrollRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   // Set right before we learn a new chat's id from our own send() call, so
   // the history-load effect below (which reacts to chatId changing) knows
   // to skip re-fetching and clobbering the message list that's actively
@@ -96,6 +118,31 @@ export function ChatView({
   // Drop documents from the scope once they're deleted.
   const activeScope = scope.filter((id) => readyDocs.some((d) => d.id === id));
   const activeMessage = messages.find((m) => m.id === activeCitation?.messageId);
+  // Web pages already on the Shelf (any status but failed), for "On shelf".
+  const shelfUrls = useMemo(
+    () =>
+      new Set(
+        documents.filter((d) => d.sourceUrl && d.status !== "failed").map((d) => normalizeUrl(d.sourceUrl!))
+      ),
+    [documents]
+  );
+  const isOnShelf = (url: string) => shelfUrls.has(normalizeUrl(url));
+
+  async function addToShelf(source: WebSource): Promise<AddToShelfResult> {
+    try {
+      const res = await fetch("/api/documents/from-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: source.url, title: source.title }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, error: json?.error ?? "Couldn't add this page." };
+      if (json.document) onDocumentAdded?.(json.document as DocumentRecord);
+      return { ok: true, alreadyOnShelf: !!json.alreadyOnShelf };
+    } catch {
+      return { ok: false, error: "Couldn't reach the server." };
+    }
+  }
 
   const lastUserMessageId = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -162,6 +209,14 @@ export function ChatView({
     };
   }, [chatId]);
 
+  // The input grows with its text (up to max-h-48, then scrolls).
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [input]);
+
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [messages]);
@@ -216,12 +271,17 @@ export function ChatView({
       ? readyDocs.filter((d) => activeScope.includes(d.id)).map((d) => ({ id: d.id, name: d.name }))
       : null;
     const userMsg: ChatMessage = { id: uid(), role: "user", content: question, mode, editGroupId, documentScope };
+    const agentOptions =
+      mode === "agent"
+        ? { deepThinking: activeDeepMode === "thinking", deepResearch: activeDeepMode === "research" }
+        : undefined;
     const assistantId = uid();
     const assistantMsg: ChatMessage = {
       id: assistantId,
       role: "assistant",
       content: "",
       mode,
+      agentOptions,
       isStreaming: true,
       editGroupId,
     };
@@ -256,6 +316,7 @@ export function ChatView({
           mode,
           editGroupId,
           documentIds: activeScope.length ? activeScope : undefined,
+          ...agentOptions,
         }),
         signal: controller.signal,
       });
@@ -290,6 +351,16 @@ export function ChatView({
             update({ sources: event.sources as Source[], rerankMethod: event.rerankMethod });
           } else if (event.type === "agent_step") {
             appendStep(event.step as AgentStep);
+            // A finished round of reasoning arrives as a step: stop showing it live.
+            if ((event.step as AgentStep).type === "reasoning") update({ liveReasoning: undefined });
+          } else if (event.type === "reasoning") {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, liveReasoning: (m.liveReasoning ?? "") + event.text } : m
+              )
+            );
+          } else if (event.type === "web_sources") {
+            update({ webSources: event.webSources as WebSource[] });
           } else if (event.type === "usage") {
             update({ apiCallCount: event.apiCallCount, durationMs: event.durationMs });
           } else if (event.type === "token") {
@@ -304,7 +375,7 @@ export function ChatView({
           } else if (event.type === "context") {
             setContext(event.context as ContextUsage);
           } else if (event.type === "done") {
-            update({ isStreaming: false });
+            update({ isStreaming: false, liveReasoning: undefined });
           }
         }
       }
@@ -479,6 +550,8 @@ export function ChatView({
                     }
                     isSpeaking={speakingMessageId === m.id}
                     onToggleSpeak={() => toggleSpeak(m.id, m.content)}
+                    isOnShelf={isOnShelf}
+                    onAddToShelf={addToShelf}
                   />
                 );
               })}
@@ -487,15 +560,21 @@ export function ChatView({
         </div>
 
         <div className="border-t border-ink-600 bg-ink-900 px-6 py-4">
-          <DocumentScopePicker documents={readyDocs} selected={activeScope} onChange={setScope} />
+          {(readyDocs.length >= 2 || activeDeepMode !== "off") && (
+            <div className="max-w-[720px] mx-auto mb-2 flex items-center gap-2 flex-wrap">
+              <DocumentScopePicker documents={readyDocs} selected={activeScope} onChange={setScope} />
+              <DeepModeChip />
+            </div>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               send(input);
             }}
-            className="max-w-[720px] mx-auto flex items-end gap-2 rounded-xl border border-ink-600 bg-ink-800 px-3 py-2 focus-within:border-brass-400/60 transition-colors"
+            className="max-w-[720px] mx-auto flex flex-col rounded-2xl border border-ink-600 bg-ink-800 px-3 pt-2.5 pb-2 shadow-card focus-within:border-brass-400/60 transition-colors"
           >
             <textarea
+              ref={textareaRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
@@ -508,33 +587,39 @@ export function ChatView({
               placeholder={
                 readyDocs.length === 0
                   ? "Upload a document to start asking questions..."
-                  : mode === "agent"
-                    ? "Ask the agent to do something..."
-                    : "Ask about your documents..."
+                  : activeDeepMode === "research"
+                    ? "What should the agent research?"
+                    : mode === "agent"
+                      ? "Ask the agent to do something..."
+                      : "Ask about your documents..."
               }
-              className="flex-1 resize-none bg-transparent text-[15px] text-paper-200 placeholder:text-paper-400 outline-none py-1.5 max-h-40"
+              className="w-full resize-none bg-transparent text-[15px] text-paper-200 placeholder:text-paper-400 outline-none px-1 py-1 max-h-48 overflow-y-auto"
             />
-            <VoiceInputButton value={input} onChange={setInput} disabled={isBusy} />
-            {isBusy ? (
-              <button
-                type="button"
-                onClick={stop}
-                className="flex items-center justify-center h-8 w-8 rounded-lg bg-rust-500 text-ink-950 hover:bg-rust-400 transition-colors shrink-0"
-                aria-label="Stop"
-                title="Stop generating"
-              >
-                <Square size={13} fill="currentColor" />
-              </button>
-            ) : (
-              <button
-                type="submit"
-                disabled={!input.trim()}
-                className="flex items-center justify-center h-8 w-8 rounded-lg bg-brass-400 text-ink-950 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-brass-300 transition-colors shrink-0"
-                aria-label="Send"
-              >
-                <ArrowUp size={16} strokeWidth={2.5} />
-              </button>
-            )}
+            <div className="flex items-center gap-2 mt-1.5">
+              <ComposerOptionsButton disabled={isBusy} />
+              <div className="flex-1" />
+              <VoiceInputButton value={input} onChange={setInput} disabled={isBusy} />
+              {isBusy ? (
+                <button
+                  type="button"
+                  onClick={stop}
+                  className="flex items-center justify-center h-8 w-8 rounded-full bg-rust-500 text-ink-950 hover:bg-rust-400 transition-colors shrink-0"
+                  aria-label="Stop"
+                  title="Stop generating"
+                >
+                  <Square size={12} fill="currentColor" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!input.trim()}
+                  className="flex items-center justify-center h-8 w-8 rounded-full bg-brass-400 text-ink-950 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-brass-300 transition-colors shrink-0"
+                  aria-label="Send"
+                >
+                  <ArrowUp size={16} strokeWidth={2.5} />
+                </button>
+              )}
+            </div>
           </form>
           <div className="max-w-[720px] mx-auto mt-2 flex items-center gap-3">
             <ContextGauge context={context} busy={isBusy} onCompact={compactNow} />

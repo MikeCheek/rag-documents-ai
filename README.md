@@ -193,8 +193,9 @@ Set these in `.env.local` (see `.env.example`):
 | Variable | Required | What it's for |
 |---|---|---|
 | `DATABASE_URL` | yes (not with Docker) | Postgres with pgvector |
-| `OPENROUTER_API_KEY` | yes | Generating answers ([get a key](https://openrouter.ai/keys), free models need no card) |
+| `OPENROUTER_API_KEY` | with OpenRouter | Generating answers ([get a key](https://openrouter.ai/keys), free models need no card) |
 | `OPENROUTER_MODEL` | | Starting model. After the first run, the model is set in Settings |
+| `LOCAL_LLM_API_KEY` | if your local server requires a key | Bearer token for the local OpenAI-compatible endpoint |
 | `COHERE_API_KEY` | | Cohere reranking. Without it, free local BM25 reranking is used |
 | `SEARXNG_BASE_URL` | | Enables the agent's web search |
 | `APP_PASSWORD`, `APP_USERNAME` | **anywhere but your own computer** | Requires signing in (username defaults to `admin`) |
@@ -204,6 +205,20 @@ Set these in `.env.local` (see `.env.example`):
 | `MAX_UPLOAD_MB` | | Per-file limit, default 25 |
 | `DISABLE_BACKGROUND_WORKER` | | Set to `1` and run `npm run worker` separately, e.g. on serverless hosting |
 | `ALLOW_MCP_STDIO` | | Allows MCP servers that run as local commands |
+
+**Local models** can be configured under **Settings → General → Model**. Choose
+**Local (OpenAI-compatible)**, enter the API base URL (such as
+`http://localhost:3500/v1`), and enter the exact model ID. Use **Test connection**
+to check that the app can stream a reply before saving. If the app runs
+in Docker and the model server runs on your host, use
+`http://host.docker.internal:3500/v1`. The endpoint must support chat
+completions with streaming. Agent mode also requires tool calling.
+
+For **Local AI Lab** running in Docker Desktop, keep its port published on
+`127.0.0.1:3500` and include `host.docker.internal` in the Lab container's
+`ALLOWED_HOSTS` alongside `localhost,127.0.0.1`. Recreate the Lab container
+after changing its environment, then start a language model in the Lab.
+Reading Room connects to `http://host.docker.internal:3500/v1`.
 
 **Web search** needs a SearXNG instance with JSON output enabled. Public
 instances usually disable it, so self-host one:

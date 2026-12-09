@@ -139,7 +139,18 @@ export const guardedLookup: LookupFunction = (hostname, options, callback) => {
   });
 };
 
-export type GuardedResponse = { status: number; ok: boolean; text: string };
+export type GuardedResponse = {
+  status: number;
+  ok: boolean;
+  text: string;
+  /** The raw body (for binary content such as PDFs), capped at maxBytes. */
+  body: Buffer;
+  contentType: string | null;
+  /** True when the body was cut off at maxBytes. */
+  truncated: boolean;
+  /** The URL after redirects. */
+  finalUrl: string;
+};
 
 function requestOnce(
   url: URL,
@@ -151,7 +162,7 @@ function requestOnce(
     maxBytes: number;
     trusted: boolean;
   }
-): Promise<{ status: number; location?: string; text: string }> {
+): Promise<{ status: number; location?: string; body: Buffer; contentType: string | null; truncated: boolean }> {
   return new Promise((resolve, reject) => {
     const mod = url.protocol === "https:" ? https : http;
     const req = mod.request(
@@ -170,18 +181,23 @@ function requestOnce(
         const status = res.statusCode ?? 0;
         if (status >= 300 && status < 400 && res.headers.location) {
           res.resume();
-          return resolve({ status, location: res.headers.location, text: "" });
+          return resolve({ status, location: res.headers.location, body: Buffer.alloc(0), contentType: null, truncated: false });
         }
+        const contentType = typeof res.headers["content-type"] === "string" ? res.headers["content-type"] : null;
         const chunks: Buffer[] = [];
         let size = 0;
+        let truncated = false;
         res.on("data", (chunk: Buffer) => {
           if (size >= init.maxBytes) return;
           chunks.push(chunk);
           size += chunk.length;
-          if (size >= init.maxBytes) res.destroy();
+          if (size >= init.maxBytes) {
+            truncated = true;
+            res.destroy();
+          }
         });
         const finish = () =>
-          resolve({ status, text: Buffer.concat(chunks).toString("utf-8").slice(0, init.maxBytes) });
+          resolve({ status, body: Buffer.concat(chunks).subarray(0, init.maxBytes), contentType, truncated });
         res.on("end", finish);
         res.on("close", finish);
         res.on("error", reject);
@@ -228,7 +244,15 @@ export async function guardedRequest(
     });
 
     if (!res.location) {
-      return { status: res.status, ok: res.status >= 200 && res.status < 300, text: res.text };
+      return {
+        status: res.status,
+        ok: res.status >= 200 && res.status < 300,
+        text: res.body.toString("utf-8"),
+        body: res.body,
+        contentType: res.contentType,
+        truncated: res.truncated,
+        finalUrl: url.toString(),
+      };
     }
 
     const next = assertSafeToolUrl(new URL(res.location, url).toString(), trustedHost);

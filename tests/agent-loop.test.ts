@@ -9,6 +9,8 @@ import type { AppSettings } from "@/types";
 const model = { current: null as any };
 vi.mock("@/db", () => ({ getDb: () => ({ insert: () => ({ values: async () => {} }) }), toolCallLogTable: {} }));
 vi.mock("@/lib/rag/clients", () => ({ getAgentModel: () => model.current }));
+// The model's window comes from OpenRouter's catalogue: unknown here, so the default.
+vi.mock("@/lib/agent/model-check", () => ({ getContextWindow: async () => null }));
 vi.mock("@/lib/rag/usage", () => ({ logApiCall: vi.fn(), incrementChunkUsage: vi.fn() }));
 vi.mock("@/lib/agent/memory", () => ({
   listMemories: async () => [],
@@ -192,6 +194,74 @@ describe("runAgentLoop", () => {
     const result = await runAgentLoop("loop", [], null, "chat", settings, cb, new TimingCollector());
     expect(result.finalContent).toBe("I wasn't able to finish within the step limit.");
     expect(content()).toBe(result.finalContent);
+  });
+
+  it("forces a final answer once the tool budget is used up", async () => {
+    const call = (id: string) =>
+      round([{ type: "tool-call", toolCallId: id, toolName: "calculator", input: `{"expression":"${id}+1"}` }], "tool-calls");
+    model.current = new MockLanguageModelV4({
+      doStream: [call("1"), call("2"), call("3"), round(text("t4", "Best answer from what I found."), "stop")],
+    });
+
+    const { cb } = callbacks();
+    const result = await runAgentLoop("loop", [], null, "chat", settings, cb, new TimingCollector());
+    expect(result.finalContent).toBe("Best answer from what I found.");
+    const calls = (model.current as any).doStreamCalls;
+    // Rounds with budget left may call tools; the one after the third call may not.
+    expect(calls[2].toolChoice?.type).not.toBe("none");
+    expect(calls[3].toolChoice).toEqual({ type: "none" });
+  });
+
+  it("keeps the model's reasoning as a step, streamed live, out of the answer", async () => {
+    const reasoning = (id: string, ...deltas: string[]) => [
+      { type: "reasoning-start", id },
+      ...deltas.map((delta) => ({ type: "reasoning-delta", id, delta })),
+      { type: "reasoning-end", id },
+    ];
+    model.current = new MockLanguageModelV4({
+      doStream: [
+        round(
+          [
+            ...reasoning("r1", "Need to ", "compute 6*7."),
+            { type: "tool-call", toolCallId: "c1", toolName: "calculator", input: '{"expression":"6*7"}' },
+          ],
+          "tool-calls"
+        ),
+        round([...reasoning("r2", "It is 42."), ...text("t2", "42.")], "stop"),
+      ],
+    });
+
+    const { cb, content } = callbacks();
+    const live: string[] = [];
+    const result = await runAgentLoop("6*7?", [], null, "chat", settings, { ...cb, onReasoning: (t) => live.push(t) }, new TimingCollector(), {
+      deepThinking: true,
+    });
+
+    expect(content()).toBe("42.");
+    expect(live.join("")).toBe("Need to compute 6*7.It is 42.");
+    const kinds = result.steps.map((s) => s.type);
+    // Each round's reasoning lands before what that round did.
+    expect(kinds).toEqual(["reasoning", "tool_call", "tool_result", "reasoning"]);
+    expect(result.steps[0]).toEqual({ type: "reasoning", content: "Need to compute 6*7." });
+  });
+
+  it("reports deep research progress and tells the model its budget", async () => {
+    model.current = new MockLanguageModelV4({
+      doStream: [
+        round([{ type: "tool-call", toolCallId: "c1", toolName: "calculator", input: '{"expression":"1+1"}' }], "tool-calls"),
+        round(text("t2", "Report."), "stop"),
+      ],
+    });
+    const stages: [string, string | undefined][] = [];
+    const { cb } = callbacks();
+    await runAgentLoop("research x", [], null, "chat", settings, { ...cb, onStage: (s, d) => stages.push([s, d]) }, new TimingCollector(), {
+      deepResearch: true,
+    });
+    expect(stages).toContainEqual(["deep_research", "0 searches · 0 pages read · 1 of 16 steps"]);
+    const system = JSON.stringify((model.current as any).doStreamCalls[0].prompt[0]);
+    expect(system).toContain("up to 16 tool calls");
+    // No SearXNG configured: research is told it's documents-only.
+    expect(system).toContain("Web search isn't set up");
   });
 
   it("keeps the partial answer when stopped mid-stream", async () => {

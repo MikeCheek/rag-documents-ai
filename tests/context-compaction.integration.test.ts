@@ -23,7 +23,7 @@ vi.mock("@/lib/agent/model-check", async (importOriginal) => ({
 // Records every request: summaries (not streamed) and answers (streamed).
 const calls: { stream: boolean; prompt: string }[] = [];
 vi.mock("@/lib/rag/clients", () => ({
-  getOpenRouter: () => ({
+  getLlmClient: () => ({
     chat: {
       completions: {
         create: async (req: any) => {

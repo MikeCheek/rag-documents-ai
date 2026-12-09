@@ -9,6 +9,7 @@ import { McpServersManager } from "@/components/settings/McpServersManager";
 import { WebSearchSettings } from "@/components/settings/WebSearchSettings";
 import { MemoryManager } from "@/components/settings/MemoryManager";
 import { ModelPicker } from "@/components/settings/ModelPicker";
+import { LocalLlmSettings } from "@/components/settings/LocalLlmSettings";
 import { DangerZone } from "@/components/settings/DangerZone";
 import { DataManager } from "@/components/settings/DataManager";
 import { VoiceSettings } from "@/components/settings/VoiceSettings";
@@ -31,7 +32,7 @@ const QUERY_OPTIONS: { value: QueryOptimizationMode; label: string; description:
     value: "llm",
     label: "LLM",
     description:
-      "Rewrites the question with an OpenRouter call — best at resolving pronouns and context from earlier in the conversation, at the cost of one extra API call per turn.",
+      "Rewrites the question with the configured model to resolve pronouns and earlier context. Uses one extra model call per turn.",
   },
 ];
 
@@ -95,7 +96,7 @@ export default function SettingsPage() {
   async function update(patch: Partial<AppSettings>) {
     const key = Object.keys(patch)[0];
     setSavingKey(key);
-    setSettings((s) => (s ? { ...s, ...patch } : s));
+    if (key !== "localLlm") setSettings((s) => (s ? { ...s, ...patch } : s));
     try {
       const res = await fetch("/api/settings", {
         method: "PATCH",
@@ -106,8 +107,10 @@ export default function SettingsPage() {
       if (!res.ok) throw new Error(json.error || "Failed to update setting");
       setSettings(json.limits);
       setError(null);
+      return true;
     } catch (err: any) {
       setError(err?.message ?? "Failed to update setting");
+      return false;
     } finally {
       setSavingKey(null);
     }
@@ -160,18 +163,22 @@ export default function SettingsPage() {
               <>
                 <section>
                   <h2 className="text-xs text-paper-400 mb-3">Model</h2>
-                  <p className="text-xs text-paper-400 mb-3 leading-relaxed">
-                    Used for every OpenRouter call — query rewriting, RAG answers,
-                    Agent mode, and compaction. The auto-router
-                    (<span className="font-mono">openrouter/free</span>) picks a
-                    different free model per request and may not always support
-                    tool calling; pin a specific model below for reliable Agent
-                    mode.
-                  </p>
-                  <ModelPicker
-                    value={settings.openrouterModel}
-                    onSave={(model) => update({ openrouterModel: model })}
+                  <LocalLlmSettings
+                    value={settings.localLlm}
+                    saving={savingKey !== null}
+                    onSave={(value) => update({ localLlm: value })}
                   />
+                  {!settings.localLlm && (
+                    <>
+                      <p className="text-xs text-paper-400 mb-3 leading-relaxed">
+                        Use the free auto-router or enter a custom OpenRouter model ID for Claude, GPT, or another model.
+                      </p>
+                      <ModelPicker
+                        value={settings.openrouterModel}
+                        onSave={(model) => update({ openrouterModel: model })}
+                      />
+                    </>
+                  )}
                 </section>
 
                 <section>
