@@ -116,6 +116,8 @@ describe("document summaries", () => {
     expect(tidy.topics).toBe("PPG, HRV, ESP32, GUI, RMSSD, SDNN, ECG, SCG");
     expect(tidySummary(tidy.summary, tidy.topics)).toEqual(tidy);
     expect(tidySummary("Short.", " , ")).toEqual({ summary: "Short.", topics: null });
+    // List markers go, leading digits that are part of a topic stay.
+    expect(tidySummary("S.", "1. 3D printing\n2) 5G networks\n- 2025 report").topics).toBe("3D printing, 5G networks, 2025 report");
   });
 });
 

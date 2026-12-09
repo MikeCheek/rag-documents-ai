@@ -91,7 +91,7 @@ export function tidySummary(summary: string, topics: string | null): { summary: 
   const seen = new Set<string>();
   const list: string[] = [];
   for (const raw of (topics ?? "").split(/[,;\n]/)) {
-    const topic = raw.replace(/^[\s\-*•\d.)]+/, "").replace(/[\s.]+$/, "").trim();
+    const topic = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").replace(/[\s.]+$/, "").trim();
     if (!topic || seen.has(topic.toLowerCase())) continue;
     seen.add(topic.toLowerCase());
     list.push(topic.slice(0, 60));
