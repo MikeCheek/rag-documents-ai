@@ -14,6 +14,7 @@ import { getSettings } from "@/lib/rag/settings";
 import { openrouterLimiter } from "@/lib/rag/rate-limiter";
 import { logApiCall } from "@/lib/rag/usage";
 import { stripThink } from "@/lib/rag/think";
+import { joinHyphenated } from "@/lib/rag/document-text";
 
 /** Hour of the day, in the user's time zone, from which it's prepared. */
 export const PREPARE_FROM_HOUR = 6;
@@ -142,8 +143,7 @@ export function readability(content: string): number {
  * reasonably close to the edge, so the passage keeps most of its text.
  */
 export function trimToSentences(content: string): string {
-  let text = content
-    .replace(/(\p{Ll})- (\p{Ll})/gu, "$1$2") // words hyphenated across a line: "sam- pling"
+  let text = joinHyphenated(content) // words hyphenated across a line: "sam- pling"
     .replace(/[ \t]+/g, " ").replace(/\s*\n\s*\n\s*/g, "\n\n").replace(/(?<!\n)\n(?!\n)/g, " ").trim();
   const boundary = /[.!?]["”')\]]?\s+(?=["“(\p{Lu}])/gu;
 

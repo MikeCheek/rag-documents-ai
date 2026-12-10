@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/db", () => ({ getDb: () => ({}), chunksTable: {}, documentFilesTable: {} }));
 
 import { chunkPages, chunkText } from "@/lib/rag/chunk";
-import { findFocusSegment, rebuildSegments } from "@/lib/rag/document-text";
+import { findFocusSegment, joinHyphenated, rebuildSegments } from "@/lib/rag/document-text";
 import { carryUsage, fileTextUsable, textFromSegments } from "@/lib/rag/rechunk";
 
 const sentence = (i: number) => `Sentence number ${i} talks about topic ${i % 7} in some detail here.`;
@@ -70,7 +70,38 @@ describe("carryUsage", () => {
   });
 });
 
+describe("joinHyphenated", () => {
+  it("rejoins words a PDF split across lines", () => {
+    expect(joinHyphenated("we improve noise sam- pling for flow mod- els by invert- ing them")).toBe(
+      "we improve noise sampling for flow models by inverting them"
+    );
+  });
+  it("keeps the hyphen of a compound that broke at it, judged by the text's own words", () => {
+    const text = "A zero value here, a value there. Values are zero- value at first. Later: cost, lowest, lowest- cost.";
+    expect(joinHyphenated(text)).toBe("A zero value here, a value there. Values are zero-value at first. Later: cost, lowest, lowest-cost.");
+    expect(joinHyphenated("Smith et al. say most of it is al- most done, on the y- axis, y and axis.")).toBe(
+      "Smith et al. say most of it is almost done, on the y-axis, y and axis."
+    );
+    // The joined form used elsewhere wins
+    expect(joinHyphenated("Use downsampling first. Then down- sampling again, down and sampling.")).toContain("Then downsampling again");
+  });
+  it("keeps real hyphens", () => {
+    for (const text of ["first- and second-order terms", "pre- or post-training", "GAN- Based models", "state-of-the-art", "x - y"])
+      expect(joinHyphenated(text)).toBe(text);
+  });
+});
+
 describe("findFocusSegment", () => {
+  it("finds a passage quoted with the PDF's hyphens in text shown without them", () => {
+    const shown = [
+      { chunkIndex: 0, text: "Intro text here." },
+      { chunkIndex: 1, text: "We improve existing noise sampling techniques for training." },
+    ];
+    expect(findFocusSegment(shown, null, "improve existing noise sam- pling techniques")).toBe(1);
+    const compound = [{ chunkIndex: 4, text: "Weights start zero-value and grow." }];
+    expect(findFocusSegment(compound, null, "weights start zero- value and")).toBe(4);
+  });
+
   const segments = [
     { chunkIndex: 0, text: "The first part talks about rivers and lakes." },
     { chunkIndex: 2, text: "The second part covers mountains and the climate there." },

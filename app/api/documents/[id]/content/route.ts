@@ -3,7 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { getDb, documentsTable, documentFilesTable, chunksTable } from "@/db";
 import { isUuid } from "@/lib/utils";
 import { serializeDocument } from "@/lib/rag/document-record";
-import { rebuildSegments } from "@/lib/rag/document-text";
+import { hyphenVocabulary, joinHyphenated, rebuildSegments } from "@/lib/rag/document-text";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,9 +44,20 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
     return NextResponse.json({
       document: serializeDocument(doc),
       original: file ?? null,
-      segments: rebuildSegments(chunks),
+      segments: readableSegments(chunks),
     });
   } catch (err: any) {
     return NextResponse.json({ error: err?.message ?? "Failed to load document" }, { status: 500 });
   }
+}
+
+/**
+ * The document's text for reading, with words the PDF split across lines
+ * rejoined, judged against the whole document's words. Display only: the
+ * stored passages keep their text as indexed.
+ */
+function readableSegments(chunks: Parameters<typeof rebuildSegments>[0]) {
+  const segments = rebuildSegments(chunks);
+  const vocabulary = hyphenVocabulary(segments.map((s) => s.text).join(" "));
+  return segments.map((seg) => ({ ...seg, text: joinHyphenated(seg.text, vocabulary) }));
 }

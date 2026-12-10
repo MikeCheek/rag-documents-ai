@@ -59,7 +59,41 @@ export function rebuildSegments(chunks: ChunkRow[]): TextSegment[] {
   return segments;
 }
 
-const normalize = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+const SPLIT = /(\p{L}*\p{Ll})-\s+(?!(?:and|or|nor|to|e|o|ed|und|oder|et|ou|y)\b)(\p{Ll}\p{L}*)/gu;
+
+/**
+ * The words a text uses on their own, leaving out the halves of words
+ * split by a line-break hyphen. joinHyphenated decides with it.
+ */
+export function hyphenVocabulary(text: string): Set<string> {
+  const words = new Set<string>();
+  for (const m of text.replace(SPLIT, " ").matchAll(/\p{L}+/gu)) words.add(m[0].toLowerCase());
+  return words;
+}
+
+/**
+ * Rejoins words the PDF hyphenated across a line: "sam- pling" becomes
+ * "sampling". A compound that happened to break at its hyphen keeps it,
+ * without the space: when both halves are words the text uses on their own
+ * and the joined form isn't, "zero- value" becomes "zero-value". Not before
+ * "and", "or" and the like ("first- and second-order"). Pass the whole
+ * document's vocabulary when the text is one part of it.
+ */
+export function joinHyphenated(text: string, vocabulary: Set<string> = hyphenVocabulary(text)): string {
+  return text.replace(SPLIT, (_, left: string, right: string) => {
+    const joined = `${left}${right}`.toLowerCase();
+    if (vocabulary.has(joined)) return left + right;
+    // Two-letter first halves are syllables ("al- most", "co- operate"),
+    // even when the text has them as words ("et al."); one letter is a
+    // compound ("y-axis").
+    const compound = left.length !== 2 && vocabulary.has(left.toLowerCase()) && vocabulary.has(right.toLowerCase());
+    return compound ? `${left}-${right}` : left + right;
+  });
+}
+
+// Hyphens dropped altogether, so a probe quoted with the PDF's "sam- pling"
+// matches the reader's "sampling", and "zero- value" its "zero-value".
+const normalize = (s: string) => s.replace(/-\s*/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 
 /**
  * The segment a citation link points at. Words from the passage (`near`)
