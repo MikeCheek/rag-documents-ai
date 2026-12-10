@@ -262,13 +262,13 @@ The final answer stays focused on the question: lead with the conclusion, then t
 
 function deepResearchPrompt(webAvailable: boolean, maxToolCalls: number): string {
   const gather = webAvailable
-    ? `Gather evidence from both the user's documents (search_documents) and the web (web_search). Search results are only leads: open the 2–4 most promising pages with fetch_web_page and read them before relying on them. Prefer primary, official and academic sources, and note when a page is undated or may be out of date.`
+    ? `Gather evidence from both the user's documents (search_documents) and the web (web_search). Search results are only leads: open the 2–4 most promising pages with fetch_web_page and read them before relying on them. Open them together, with several fetch_web_page calls in the same step: they run at the same time. Prefer primary, official and academic sources, and note when a page is undated or may be out of date.`
     : `Web search isn't set up in this app, so research the user's documents only (list_documents, search_documents), and say in the report that no web sources were consulted.`;
   return `Deep research is on: the user wants a thorough, well-sourced report, not a quick answer.
 
 You can make up to ${maxToolCalls} tool calls this turn; plan to use most of them, and save none for the end (when the budget runs out you'll be asked for the report).
 
-1. Plan privately: break the question into 3–6 sub-questions that together answer it.
+1. Plan: before your first tool call, write the plan as a short numbered list of 3–6 sub-questions that together answer the question (the user sees it as your plan). Search for independent sub-questions in the same step, with several tool calls at once.
 2. ${gather}
 3. Use genuinely different queries for different sub-questions; never repeat a near-identical search.
 4. Cross-check: where sources disagree, say so and say which is more credible and why.
@@ -440,6 +440,10 @@ async function runAgentTurn(
         return skipped;
       }
 
+      // Counted before running, not after: calls made together in one step
+      // run at the same time, and each must see the others' share of the
+      // budget.
+      toolCallsUsed++;
       const key = dedupeKey(name, args);
       const cached = resultCache.get(key);
 
@@ -448,7 +452,6 @@ async function runAgentTurn(
 
       const outcome: ToolOutcome = cached ?? (await rawExecute(args));
       const durationMs = Date.now() - startedAt;
-      toolCallsUsed++;
 
       if (!cached) {
         resultCache.set(key, outcome);

@@ -15,7 +15,7 @@ export const DEFAULT_LIMITS: AppLimits = {
 };
 
 const QUERY_OPTIMIZATION_MODES: QueryOptimizationMode[] = ["off", "local", "llm"];
-const RERANK_MODES: RerankMode[] = ["cohere", "bm25", "off"];
+const RERANK_MODES: RerankMode[] = ["cohere", "local", "bm25", "off"];
 
 export async function getSettings(): Promise<AppSettings> {
   const db = getDb();

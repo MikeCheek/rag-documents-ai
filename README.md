@@ -197,6 +197,7 @@ Set these in `.env.local` (see `.env.example`):
 | `OPENROUTER_MODEL` | | Starting model. After the first run, the model is set in Settings |
 | `LOCAL_LLM_API_KEY` | if your local server requires a key | Bearer token for the local OpenAI-compatible endpoint |
 | `COHERE_API_KEY` | | Cohere reranking. Without it, free local BM25 reranking is used |
+| `RERANKER_MODEL` | `Xenova/bge-reranker-base` | Model for "Local model" reranking (any ONNX cross-encoder, e.g. the smaller, English-only `Xenova/ms-marco-MiniLM-L-6-v2`) |
 | `SEARXNG_BASE_URL` | | Enables the agent's web search |
 | `APP_PASSWORD`, `APP_USERNAME` | **anywhere but your own computer** | Requires signing in (username defaults to `admin`) |
 | `APP_SESSION_SECRET` | | Keeps sessions valid across password changes |
@@ -309,7 +310,7 @@ With the default settings, a RAG answer costs **one OpenRouter call**:
 | Embeddings | Local | — |
 | Search | Your Postgres | — |
 | Query optimization | Local NLP | Off, or LLM (+1 call) |
-| Reranking | Local BM25 | Cohere (+1 Cohere call), or off |
+| Reranking | Local BM25 | Local model (a cross-encoder on this machine), Cohere (+1 Cohere call), or off |
 | Answer | 1 OpenRouter call | — |
 
 Agent mode makes one OpenRouter call per round of tool use, plus the final
@@ -342,14 +343,22 @@ Ledger shows exact counts.
 npm test             # unit tests
 npm run typecheck
 TEST_DATABASE_URL=postgresql://... npm test   # also the database tests (needs pgvector + migrations)
-npm run eval         # retrieval quality: hit@1, hit@5, MRR for each settings combination
+npm run eval:generate   # writes eval/questions.json from your own documents (LLM)
+npm run eval            # retrieval quality: hit@1, hit@5, MRR for each settings combination
+npm run eval -- --check # also: does the retrieval check pass answerable questions and flag the rest?
 ```
+
+Against the Docker app's data: its database is published on this computer
+only, at `127.0.0.1:5433`, so prefix any of these (or `npm run dev`) with
+`DATABASE_URL=postgresql://rag:rag@127.0.0.1:5433/rag`.
 
 - **Migrations** are in `db/migrations/` and are applied by
   `npm run db:migrate`. Use that rather than `db:push`, which doesn't work
   with Supabase's pooler.
-- **Retrieval eval**: copy `eval/questions.example.json` to
-  `eval/questions.json` and write questions about your own documents.
+- **Retrieval eval**: `npm run eval:generate` writes about 40 questions
+  from passages of your documents, plus a few none of them answer; read
+  the file and fix or delete vague ones. Or copy
+  `eval/questions.example.json` to `eval/questions.json` and write your own.
 - **CI** runs migrations, typecheck, all tests (including the database ones)
   and a production build on every push and pull request.
 

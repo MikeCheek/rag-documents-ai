@@ -7,6 +7,7 @@ import { MessageSquare, LayoutGrid, Orbit, SlidersHorizontal, LayoutDashboard, L
 import { ModeToggle } from "./ModeToggle";
 import { cn } from "@/lib/utils";
 import { UsageCircles } from "./UsageCircles";
+import { BackgroundWork } from "./BackgroundWork";
 
 const NAV_ITEMS = [
   { href: "/", label: "Chat", icon: MessageSquare },
@@ -104,6 +105,7 @@ export function TopNav() {
       </div>
 
       <div className="flex items-center gap-3 shrink-0 pl-3">
+        <BackgroundWork />
         <ModeToggle />
         <UsageCircles />
         {username && (

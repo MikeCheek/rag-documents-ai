@@ -12,7 +12,7 @@ import {
   failJob,
   type Job,
 } from "./queue";
-import { processIngestJob, processReembedJob, processSummarizeJob } from "./processors";
+import { processContextualizeJob, processIngestJob, processReembedJob, processSummarizeJob } from "./processors";
 import { tidySummary } from "@/lib/rag/document-summary";
 
 // The background worker: one loop per server process, started from
@@ -29,6 +29,7 @@ export async function processJob(job: Job) {
   if (job.type === "ingest") return processIngestJob(job);
   if (job.type === "reembed") return processReembedJob(job);
   if (job.type === "summarize") return processSummarizeJob(job);
+  if (job.type === "contextualize") return processContextualizeJob(job);
   throw new Error(`Unknown job type: ${job.type}`);
 }
 
@@ -119,12 +120,37 @@ export async function reconcileDocuments() {
       )
     );
   let queuedSummaries = 0;
+  const summarizing = new Set<string>();
   for (const { id } of unsummarized) {
     if (active.has(id) || stale.some((s) => s.id === id)) continue;
     await enqueueJob({ type: "summarize", documentId: id });
+    summarizing.add(id);
     queuedSummaries++;
   }
   if (queuedSummaries) console.log(`Queued ${queuedSummaries} document(s) for a summary.`);
+
+  // Contextual embeddings (lib/rag/passage-context.ts): documents embedded
+  // without a header, or with the title only though a summary now exists,
+  // are embedded again with it. Quietly: they stay searchable meanwhile.
+  const uncontextualized = await db
+    .select({ id: documentsTable.id })
+    .from(documentsTable)
+    .where(
+      and(
+        eq(documentsTable.status, "ready"),
+        eq(documentsTable.embeddingModel, currentEmbeddingModel()),
+        sql`(${documentsTable.embeddingContext} is null
+             or (${documentsTable.embeddingContext} = 'title' and ${documentsTable.summary} is not null))`
+      )
+    );
+  let queuedContext = 0;
+  for (const { id } of uncontextualized) {
+    // A document being summarized gets its context embedding after that.
+    if (active.has(id) || summarizing.has(id) || stale.some((s) => s.id === id)) continue;
+    await enqueueJob({ type: "contextualize", documentId: id });
+    queuedContext++;
+  }
+  if (queuedContext) console.log(`Queued ${queuedContext} document(s) to embed again with their context.`);
 
   // Summaries saved before tidySummary held them to 3 sentences and 8
   // topics: tidied in place, once (a tidy entry is left unchanged).

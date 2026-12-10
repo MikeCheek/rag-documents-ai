@@ -19,7 +19,7 @@ const NUMERIC_BOUNDS: Record<keyof AppLimits, { min: number; max: number }> = {
 const NUMERIC_KEYS = Object.keys(NUMERIC_BOUNDS) as (keyof AppLimits)[];
 
 const QUERY_OPTIMIZATION_MODES: QueryOptimizationMode[] = ["off", "local", "llm"];
-const RERANK_MODES: RerankMode[] = ["cohere", "bm25", "off"];
+const RERANK_MODES: RerankMode[] = ["cohere", "local", "bm25", "off"];
 
 export async function GET() {
   try {

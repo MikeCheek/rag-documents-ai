@@ -31,3 +31,65 @@ describe("validateCases", () => {
     expect(() => validateCases([{ question: "q" }])).toThrow(/Case 1/);
   });
 });
+
+describe("unanswerable cases and the retrieval check", () => {
+  it("accepts unanswerable cases without a document", () => {
+    expect(validateCases([{ question: "q?", unanswerable: true }])).toEqual([{ question: "q?", document: "", unanswerable: true }]);
+    expect(() => validateCases([{ question: "q?" }])).toThrow(/unanswerable/);
+  });
+
+  it("counts passes on answerable cases and flags on unanswerable ones", async () => {
+    const { summarizeChecks } = await import("@/lib/eval/score");
+    expect(
+      summarizeChecks([
+        { unanswerable: false, verdict: "yes" },
+        { unanswerable: false, verdict: "partly" },
+        { unanswerable: false, verdict: "no" },
+        { unanswerable: true, verdict: "no" },
+        { unanswerable: true, verdict: "yes" },
+        { unanswerable: true, verdict: null },
+      ])
+    ).toEqual({ answerablePassed: 2, answerable: 3, unanswerableFlagged: 1, unanswerable: 2, unchecked: 1 });
+  });
+});
+
+describe("generating questions", async () => {
+  const { isAskable, pickPassages, parseQuestionReply, parseUnanswerableReply } = await import("@/lib/eval/generate");
+  const prose = "The ESP32 samples the PPG signal at 500 Hz and streams it over Wi-Fi to the desktop application. ".repeat(6);
+  const p = (documentName: string, chunkIndex: number, content = prose) => ({ documentName, chunkIndex, content });
+
+  it("skips short passages, reference lists and number tables", () => {
+    expect(isAskable(prose)).toBe(true);
+    expect(isAskable("Too short.")).toBe(false);
+    expect(isAskable("[1] Smith et al. 2020. [2] Rossi et al. 2021. [3] Li et al. doi 10.1/x. [4] Wu et al. ".repeat(6))).toBe(false);
+    expect(isAskable("12.5 | 33.1 | 45.0 | 0.93 | 1.22 | ".repeat(30))).toBe(false);
+  });
+
+  it("spreads picks across documents, the same way for the same seed", () => {
+    const all = [...Array.from({ length: 10 }, (_, i) => p("a.pdf", i)), p("b.pdf", 0), p("b.pdf", 1)];
+    const picked = pickPassages(all, 4, 3);
+    expect(picked.map((x) => x.documentName).sort()).toEqual(["a.pdf", "a.pdf", "b.pdf", "b.pdf"]);
+    expect(pickPassages(all, 4, 3)).toEqual(picked);
+    expect(pickPassages(all, 50).length).toBe(12);
+  });
+
+  it("keeps the phrase only when it's really in the passage", () => {
+    const passage = p("a.pdf", 0);
+    expect(parseQuestionReply('{"question": "At what rate is the PPG signal sampled?", "phrase": "signal at 500 Hz"}', passage)).toEqual({
+      question: "At what rate is the PPG signal sampled?",
+      document: "a.pdf",
+      contains: "signal at 500 Hz",
+    });
+    expect(parseQuestionReply('{"question": "At what rate is it sampled?", "phrase": "invented words"}', passage)).toEqual({
+      question: "At what rate is it sampled?",
+      document: "a.pdf",
+    });
+    expect(parseQuestionReply("no json", passage)).toBeNull();
+    expect(parseQuestionReply('{"question": "Not a question", "phrase": "x"}', passage)).toBeNull();
+  });
+
+  it("reads a list of unanswerable questions", () => {
+    expect(parseUnanswerableReply('Here: ["What is the price of X in 2030?", "short", 3]')).toEqual(["What is the price of X in 2030?"]);
+    expect(parseUnanswerableReply("none")).toEqual([]);
+  });
+});

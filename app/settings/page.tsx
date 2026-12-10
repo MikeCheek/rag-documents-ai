@@ -44,6 +44,12 @@ const RERANK_OPTIONS: { value: RerankMode; label: string; description: string }[
       "Neural reranking via Cohere's API for the best precision. Automatically falls back to local BM25 if no key is set or a call fails — never blocks an answer.",
   },
   {
+    value: "local",
+    label: "Local model",
+    description:
+      "A reranking model on this computer reads the question with each passage, so it understands paraphrase, not just shared words. No API, no key; downloads ~280 MB once and takes a second or two per question.",
+  },
+  {
     value: "bm25",
     label: "Local (BM25)",
     description:

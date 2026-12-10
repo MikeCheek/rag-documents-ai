@@ -28,6 +28,9 @@ export type Verdict = RetrievalCheck["verdict"];
 /** Calibrated on Cohere rerank-v3: relevant passages are usually above 0.5. */
 const COHERE_YES = 0.5;
 const COHERE_NO = 0.05;
+/** The local cross-encoder (sigmoid of bge-reranker's logit): a little less sharp. */
+const LOCAL_YES = 0.6;
+const LOCAL_NO = 0.02;
 
 function contentTerms(text: string): string[] {
   return Array.from(
@@ -55,10 +58,11 @@ export function scoreVerdict(
   method: RerankResultMethod
 ): Verdict | "unsure" {
   if (sources.length === 0) return "no";
-  if (method === "cohere") {
+  if (method === "cohere" || method === "local") {
     const top = Math.max(...sources.map((s) => s.relevanceScore));
-    if (top >= COHERE_YES) return "yes";
-    if (top < COHERE_NO) return "no";
+    const [yes, no] = method === "cohere" ? [COHERE_YES, COHERE_NO] : [LOCAL_YES, LOCAL_NO];
+    if (top >= yes) return "yes";
+    if (top < no) return "no";
     return "unsure";
   }
   // BM25 and vector scores aren't comparable across questions: judge by

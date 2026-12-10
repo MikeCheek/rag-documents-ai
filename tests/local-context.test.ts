@@ -7,7 +7,7 @@ import {
 import { contextLimitsFor, fitPassages } from "@/lib/rag/context-budget";
 import { capToolResult, trimToolResults } from "@/lib/agent/loop";
 
-const llm = { baseUrl: "http://host.docker.internal:3500/v1", model: "qwen" };
+const llm = { baseUrl: "http://lab.test:3500/v1", model: "qwen" };
 
 /** Answers fetches by URL; anything else is a 404. */
 function serve(routes: Record<string, unknown>) {
@@ -26,22 +26,22 @@ describe("local context window", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("reads Local AI Lab's running --ctx-size", async () => {
-    serve({ "http://host.docker.internal:3500/api/status": { llm: { state: "running", config: { ctxSize: 8192 } } } });
+    serve({ "http://lab.test:3500/api/status": { llm: { state: "running", config: { ctxSize: 8192 } } } });
     expect(await getLocalContextWindow(llm)).toBe(8192);
   });
 
   it("falls back to llama.cpp /props, then /v1/models (not n_ctx_train)", async () => {
-    serve({ "http://host.docker.internal:3500/props": { default_generation_settings: { n_ctx: 12288 } } });
+    serve({ "http://lab.test:3500/props": { default_generation_settings: { n_ctx: 12288 } } });
     expect(await getLocalContextWindow(llm)).toBe(12288);
 
     resetLocalContextCache();
     serve({
-      "http://host.docker.internal:3500/v1/models": { data: [{ id: "qwen", max_model_len: 16384, meta: { n_ctx_train: 131072 } }] },
+      "http://lab.test:3500/v1/models": { data: [{ id: "qwen", max_model_len: 16384, meta: { n_ctx_train: 131072 } }] },
     });
     expect(await getLocalContextWindow(llm)).toBe(16384);
 
     resetLocalContextCache();
-    serve({ "http://host.docker.internal:3500/v1/models": { data: [{ id: "qwen", meta: { n_ctx_train: 131072 } }] } });
+    serve({ "http://lab.test:3500/v1/models": { data: [{ id: "qwen", meta: { n_ctx_train: 131072 } }] } });
     expect(await getLocalContextWindow(llm)).toBeNull();
   });
 
@@ -53,7 +53,7 @@ describe("local context window", () => {
   });
 
   it("learns the window from a refusal, until the server reports a new one", async () => {
-    serve({ "http://host.docker.internal:3500/api/status": { llm: { state: "running", config: { ctxSize: 16384 } } } });
+    serve({ "http://lab.test:3500/api/status": { llm: { state: "running", config: { ctxSize: 16384 } } } });
     expect(await getLocalContextWindow(llm)).toBe(16384);
 
     const err = new Error("request (8600 tokens) exceeds the available context size (8192 tokens), try increasing it");
@@ -65,7 +65,7 @@ describe("local context window", () => {
     // The model is restarted with a bigger context: the old refusal is dropped.
     resetLocalContextCache();
     expect(learnContextWindowFromError(llm, err)).toBe(8192);
-    serve({ "http://host.docker.internal:3500/api/status": { llm: { state: "running", config: { ctxSize: 32768 } } } });
+    serve({ "http://lab.test:3500/api/status": { llm: { state: "running", config: { ctxSize: 32768 } } } });
     expect(await getLocalContextWindow(llm)).toBe(32768);
   });
 });
@@ -114,5 +114,14 @@ describe("fitting a request into the window", () => {
     // Oldest removed first; the latest result is never touched.
     expect(kept).toEqual(["user", "text", "text", "json"]);
     expect((messages[1] as any).content[0].output.type).toBe("json"); // input not mutated
+  });
+});
+
+describe("model server address outside Docker", () => {
+  it("swaps host.docker.internal for 127.0.0.1, and nothing else", async () => {
+    const { reachableUrl } = await import("@/lib/rag/local-url");
+    expect(reachableUrl("http://host.docker.internal:3500/v1")).toBe("http://127.0.0.1:3500/v1");
+    expect(reachableUrl("http://lab.test:3500/v1")).toBe("http://lab.test:3500/v1");
+    expect(reachableUrl("http://host.docker.internal.example.com/v1")).toBe("http://host.docker.internal.example.com/v1");
   });
 });

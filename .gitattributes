@@ -1,2 +1,4 @@
 # Shell scripts run inside the Linux container: keep LF even on Windows checkouts.
 *.sh text eol=lf
+# Test fixtures are compared line by line: keep LF.
+tests/fixtures/** text eol=lf

@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # Reading Room as a container image. See "Running with Docker" in the
 # README; docker-compose.yml runs it together with Postgres + pgvector.
 #
@@ -8,17 +9,22 @@ FROM node:22-bookworm-slim AS build
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 
+# Dependencies and models first, in their own layers: they change rarely,
+# so a code-only change rebuilds from "COPY . ." on and reuses them. The
+# npm cache mount also speeds up npm ci when the lockfile does change.
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
-
-COPY . .
-RUN npm run build && npm prune --omit=dev --no-audit --no-fund
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 
 # Download the default embedding model now, so the first upload doesn't
 # wait for it (and works offline). Another EMBEDDING_MODEL is downloaded
 # on first use into the same cache, which docker-compose.yml keeps in a
 # volume.
 RUN node -e "import('@xenova/transformers').then(t => t.pipeline('feature-extraction', 'Xenova/multilingual-e5-small')).then(() => console.log('Embedding model cached.'))"
+
+COPY . .
+# Next.js keeps its compile cache in .next/cache: a cache mount carries it
+# from one build to the next, so unchanged pages aren't compiled again.
+RUN --mount=type=cache,target=/app/.next/cache npm run build && npm prune --omit=dev --no-audit --no-fund
 
 
 FROM node:22-bookworm-slim

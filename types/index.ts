@@ -154,7 +154,7 @@ export type QueryOptimizationMode = "off" | "local" | "llm";
 //   if unconfigured or the call fails).
 // "bm25": free, local, lexical-overlap ranking.
 // "off": skip reranking, keep plain vector-similarity order.
-export type RerankMode = "cohere" | "bm25" | "off";
+export type RerankMode = "cohere" | "local" | "bm25" | "off";
 
 export type AppSettings = AppLimits & {
   queryOptimization: QueryOptimizationMode;

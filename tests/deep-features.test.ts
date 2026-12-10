@@ -156,3 +156,19 @@ describe("summary jobs while the model is unavailable", async () => {
     expect(isModelUnavailable(new Error("Document has no text"))).toBe(false);
   });
 });
+
+describe("passage context", async () => {
+  const { contextHeader, gist, titleFromName, withContext } = await import("@/lib/rag/passage-context");
+
+  it("makes a short header from the name and the summary's first sentence", () => {
+    expect(titleFromName("3D_Printing_Tips.pdf")).toBe("3D Printing Tips");
+    expect(gist("A study of PPG sensors. It uses an ESP32.")).toBe("A study of PPG sensors.");
+    expect(gist("x".repeat(400)).length).toBeLessThanOrEqual(301);
+    expect(contextHeader({ name: "report.pdf" })).toEqual({ header: "Document: report\n\n", kind: "title" });
+    expect(contextHeader({ name: "report.pdf", summary: "Q3 results. More." })).toEqual({
+      header: "Document: report\nAbout: Q3 results.\n\n",
+      kind: "summary",
+    });
+    expect(withContext("H\n\n", ["a", "b"])).toEqual(["H\n\na", "H\n\nb"]);
+  });
+});

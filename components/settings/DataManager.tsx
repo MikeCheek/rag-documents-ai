@@ -59,9 +59,9 @@ export function DataManager({ onImported }: { onImported?: () => void }) {
           <div>
             <p className="text-sm text-paper-200 font-medium">Export everything</p>
             <p className="text-xs text-paper-400 mt-0.5 leading-relaxed">
-              Downloads a single JSON file: every document with its passages and
-              embeddings, every chat with its full history, agent memory, and
-              custom tools. Settings are included for reference only — an
+              Downloads a single JSON file: every document with its passages,
+              embeddings, summary and original file, every chat with its full
+              history, agent memory, and custom tools. Settings are included for reference only — an
               import never overwrites your live configuration.
             </p>
           </div>

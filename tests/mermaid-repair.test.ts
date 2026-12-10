@@ -15,7 +15,9 @@ async function parses(source: string): Promise<true | string> {
   }
 }
 
-describe("repairMermaid", () => {
+// Loading Mermaid into jsdom takes a few seconds, more when the other test
+// files run alongside: past vitest's default 5 s limit.
+describe("repairMermaid", { timeout: 30_000 }, () => {
   it("fixes a real model-written diagram that failed to parse", async () => {
     // From a real answer: unquoted labels with parentheses, "1)" prefixes,
     // §, <br/>, non-breaking hyphens, and light pastel style lines.
@@ -55,7 +57,7 @@ describe("repairMermaid", () => {
   });
 });
 
-describe("prepareMermaid", () => {
+describe("prepareMermaid", { timeout: 30_000 }, () => {
   it("fixes a real model-written timeline with colons in its text", async () => {
     // From a real answer: "section 2016–2018: Foundations" failed with
     // "Cannot read properties of undefined (reading 'events')".

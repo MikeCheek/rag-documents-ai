@@ -5,6 +5,7 @@ import {
   getDb,
   documentsTable,
   chunksTable,
+  documentFilesTable,
   chatsTable,
   chatMessagesTable,
   agentMemoriesTable,
@@ -36,6 +37,13 @@ export type ExportBundle = {
     // all English-indexed and embedded with the legacy model).
     language?: string;
     embeddingModel?: string | null;
+    // Optional: added after version 1 shipped; older files import without them.
+    sourceUrl?: string | null;
+    summary?: string | null;
+    summaryTopics?: string | null;
+    embeddingContext?: string | null;
+    /** The original upload, base64, for the reader's PDF view and Download. */
+    file?: { fileName: string; mimeType: string; data: string } | null;
     chunks: Array<{
       chunkIndex: number;
       content: string;
@@ -79,13 +87,15 @@ export type ExportBundle = {
   settingsForReference: Record<string, unknown> | null;
 };
 
-export async function exportAllData(): Promise<ExportBundle> {
+export async function exportAllData(options: { includeFiles?: boolean } = {}): Promise<ExportBundle> {
   const db = getDb();
+  const includeFiles = options.includeFiles ?? true;
 
-  const [documents, allChunks, chats, allMessages, agentMemories, agentTools, settingsRows] =
+  const [documents, allChunks, files, chats, allMessages, agentMemories, agentTools, settingsRows] =
     await Promise.all([
       db.select().from(documentsTable),
       db.select().from(chunksTable),
+      includeFiles ? db.select().from(documentFilesTable) : Promise.resolve([]),
       db.select().from(chatsTable),
       db.select().from(chatMessagesTable).where(eq(chatMessagesTable.isActiveVersion, true)),
       db.select().from(agentMemoriesTable),
@@ -98,6 +108,8 @@ export async function exportAllData(): Promise<ExportBundle> {
     if (!chunksByDoc.has(chunk.documentId)) chunksByDoc.set(chunk.documentId, []);
     chunksByDoc.get(chunk.documentId)!.push(chunk);
   }
+
+  const fileByDoc = new Map(files.map((f) => [f.documentId, f]));
 
   const messagesByChat = new Map<string, typeof allMessages>();
   for (const msg of allMessages) {
@@ -118,6 +130,17 @@ export async function exportAllData(): Promise<ExportBundle> {
       createdAt: doc.createdAt.toISOString(),
       language: doc.language,
       embeddingModel: doc.embeddingModel ?? LEGACY_EMBEDDING_MODEL,
+      sourceUrl: doc.sourceUrl,
+      summary: doc.summary,
+      summaryTopics: doc.summaryTopics,
+      embeddingContext: doc.embeddingContext,
+      file: fileByDoc.has(doc.id)
+        ? {
+            fileName: fileByDoc.get(doc.id)!.fileName,
+            mimeType: fileByDoc.get(doc.id)!.mimeType,
+            data: Buffer.from(fileByDoc.get(doc.id)!.data).toString("base64"),
+          }
+        : null,
       chunks: (chunksByDoc.get(doc.id) ?? [])
         .sort((a, b) => a.chunkIndex - b.chunkIndex)
         .map((c) => ({
@@ -217,10 +240,28 @@ export async function importAllData(bundle: ExportBundle): Promise<ImportSummary
         createdAt: new Date(doc.createdAt),
         language: doc.language ?? "english",
         embeddingModel: doc.embeddingModel ?? LEGACY_EMBEDDING_MODEL,
+        sourceUrl: doc.sourceUrl ?? null,
+        summary: doc.summary ?? null,
+        summaryTopics: doc.summaryTopics ?? null,
+        // A document whose summary is missing gets one on the next start
+        // (lib/jobs/worker.ts); same for the context embedding.
+        summaryAttemptedAt: null,
+        embeddingContext: doc.embeddingContext ?? null,
       })
       .returning({ id: documentsTable.id });
 
     summary.documents++;
+
+    if (doc.file?.data) {
+      const data = Buffer.from(doc.file.data, "base64");
+      await db.insert(documentFilesTable).values({
+        documentId: inserted.id,
+        fileName: doc.file.fileName,
+        mimeType: doc.file.mimeType,
+        sizeBytes: data.length,
+        data,
+      });
+    }
 
     if (doc.chunks?.length) {
       await db.insert(chunksTable).values(

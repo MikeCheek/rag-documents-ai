@@ -16,7 +16,10 @@
 const STYLE_LINE = /^\s*(style|classDef|class|linkStyle)\s.*$/;
 
 export function prepareMermaid(source: string): string {
+  // Windows line endings would leave a "\r" on every line, which the
+  // line patterns below (anchored with $) never match.
   const prepared = source
+    .replace(/\r\n?/g, "\n")
     .split("\n")
     .filter((line) => !STYLE_LINE.test(line))
     .map((line) => line.replace(/:::[A-Za-z0-9_-]+/g, ""))

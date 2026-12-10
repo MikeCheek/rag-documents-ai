@@ -7,6 +7,7 @@ import { detectLanguage } from "@/lib/rag/language";
 import { ocrPdfPages, pagesNeedingOcr } from "@/lib/rag/ocr";
 import { enqueueJob, JobDeferred, saveJobProgress, touchJob, type Job } from "./queue";
 import { summarizeDocument } from "@/lib/rag/document-summary";
+import { contextHeader, withContext } from "@/lib/rag/passage-context";
 
 const EMBED_BATCH = 16;
 
@@ -74,9 +75,18 @@ export async function processIngestJob(job: Job) {
   if (chunks.length === 0) throw new Error("Text extraction produced no chunks.");
 
   const language = detectLanguage(sampleForLanguage(chunks.map((c) => c.content)));
-  const embeddings = await embedWithProgress(job, "embedding", chunks.map((c) => c.content));
-
   const db = getDb();
+  const [doc] = await db
+    .select({ name: documentsTable.name, summary: documentsTable.summary })
+    .from(documentsTable)
+    .where(eq(documentsTable.id, job.documentId));
+  const context = contextHeader(doc ?? { name: "" });
+  const embeddings = await embedWithProgress(
+    job,
+    "embedding",
+    withContext(context.header, chunks.map((c) => c.content))
+  );
+
   await db.transaction(async (tx) => {
     await tx.delete(chunksTable).where(eq(chunksTable.documentId, job.documentId));
     for (let i = 0; i < chunks.length; i += 200) {
@@ -105,6 +115,7 @@ export async function processIngestJob(job: Job) {
         centroidEmbedding: computeCentroid(embeddings),
         language,
         embeddingModel: currentEmbeddingModel(),
+        embeddingContext: context.kind,
       })
       .where(eq(documentsTable.id, job.documentId));
   });
@@ -122,6 +133,9 @@ export async function processIngestJob(job: Job) {
 export async function processSummarizeJob(job: Job) {
   try {
     await summarizeDocument(job.documentId);
+    // Now that the document has a summary, its passages are embedded again
+    // with it (quietly: the document stays searchable meanwhile).
+    await enqueueJob({ type: "contextualize", documentId: job.documentId });
   } catch (err) {
     // The model being stopped, restarting or overloaded says nothing about
     // the document: try again shortly instead of giving up for a day.
@@ -167,7 +181,16 @@ export async function processReembedJob(job: Job) {
     .orderBy(asc(chunksTable.chunkIndex));
 
   const language = detectLanguage(sampleForLanguage(chunks.map((c) => c.content)));
-  const embeddings = await embedWithProgress(job, "reembedding", chunks.map((c) => c.content));
+  const [doc] = await db
+    .select({ name: documentsTable.name, summary: documentsTable.summary })
+    .from(documentsTable)
+    .where(eq(documentsTable.id, job.documentId));
+  const context = contextHeader(doc ?? { name: "" });
+  const embeddings = await embedWithProgress(
+    job,
+    "reembedding",
+    withContext(context.header, chunks.map((c) => c.content))
+  );
 
   await db.transaction(async (tx) => {
     for (let i = 0; i < chunks.length; i++) {
@@ -187,6 +210,56 @@ export async function processReembedJob(job: Job) {
         centroidEmbedding: embeddings.length ? computeCentroid(embeddings) : null,
         language,
         embeddingModel: currentEmbeddingModel(),
+        embeddingContext: context.kind,
+      })
+      .where(eq(documentsTable.id, job.documentId));
+  });
+}
+
+/**
+ * Embeds a ready document's passages again with its context header
+ * (lib/rag/passage-context.ts), after its summary is written or for
+ * documents from before contextual embeddings. Unlike re-embedding for a
+ * new model, the old vectors are still valid meanwhile, so the document
+ * stays "ready" and searchable throughout; the new vectors replace the old
+ * in one transaction.
+ */
+export async function processContextualizeJob(job: Job) {
+  const db = getDb();
+  const [doc] = await db
+    .select({
+      name: documentsTable.name,
+      summary: documentsTable.summary,
+      status: documentsTable.status,
+      embeddingModel: documentsTable.embeddingModel,
+    })
+    .from(documentsTable)
+    .where(eq(documentsTable.id, job.documentId));
+  // Deleted, failed, or about to be re-embedded for a new model anyway.
+  if (!doc || doc.status !== "ready" || doc.embeddingModel !== currentEmbeddingModel()) return;
+
+  const chunks = await db
+    .select({ id: chunksTable.id, content: chunksTable.content })
+    .from(chunksTable)
+    .where(eq(chunksTable.documentId, job.documentId))
+    .orderBy(asc(chunksTable.chunkIndex));
+  const context = contextHeader(doc);
+  const texts = withContext(context.header, chunks.map((c) => c.content));
+  const embeddings: number[][] = [];
+  for (let i = 0; i < texts.length; i += EMBED_BATCH) {
+    embeddings.push(...(await generateEmbeddings(texts.slice(i, i + EMBED_BATCH), "passage")));
+    await touchJob(job.id);
+  }
+
+  await db.transaction(async (tx) => {
+    for (let i = 0; i < chunks.length; i++) {
+      await tx.update(chunksTable).set({ embedding: embeddings[i] }).where(eq(chunksTable.id, chunks[i].id));
+    }
+    await tx
+      .update(documentsTable)
+      .set({
+        centroidEmbedding: embeddings.length ? computeCentroid(embeddings) : null,
+        embeddingContext: context.kind,
       })
       .where(eq(documentsTable.id, job.documentId));
   });

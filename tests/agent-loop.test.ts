@@ -109,6 +109,23 @@ describe("runAgentLoop", () => {
     shelf.text = null;
   });
 
+  it("keeps calls made together in one step within the budget", async () => {
+    const call = (id: string) => ({ type: "tool-call", toolCallId: id, toolName: "calculator", input: `{"expression":"${id.length}+1"}` });
+    model.current = new MockLanguageModelV4({
+      doStream: [
+        // Four calls at once with a budget of 3 (settings.agentMaxSteps).
+        round([call("a"), call("bb"), call("ccc"), call("dddd")], "tool-calls"),
+        round(text("t2", "Done."), "stop"),
+      ],
+    });
+    const { cb } = callbacks();
+    const result = await runAgentLoop("sums", [], null, "chat", settings, cb, new TimingCollector());
+    const results = result.steps.filter((s) => s.type === "tool_result") as any[];
+    expect(results).toHaveLength(4);
+    expect(results.filter((r) => r.success)).toHaveLength(3);
+    expect(results.filter((r) => !r.success)[0].result).toContain("Step limit reached");
+  });
+
   it("puts the Shelf check in the system prompt", async () => {
     shelf.text = "Shelf check: \"Q3 Report\" looks relevant.";
     model.current = new MockLanguageModelV4({ doStream: [round(text("t1", "Hi."), "stop")] });

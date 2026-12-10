@@ -13,6 +13,7 @@
 //     max_model_len, LM Studio's max_context_length, context_length).
 // Cached briefly: the Lab can restart the model with another preset.
 
+import { reachableUrl } from "./local-url";
 import type { AppSettings } from "@/types";
 
 type LocalLlm = NonNullable<AppSettings["localLlm"]>;
@@ -53,7 +54,7 @@ function serverRoot(baseUrl: string): string {
 }
 
 export async function probeContextWindow(llm: LocalLlm): Promise<number | null> {
-  const root = serverRoot(llm.baseUrl);
+  const root = serverRoot(reachableUrl(llm.baseUrl));
 
   const lab = await getJson(`${root}/api/status`);
   const labCtx = positiveInt(lab?.llm?.config?.ctxSize);
@@ -63,7 +64,7 @@ export async function probeContextWindow(llm: LocalLlm): Promise<number | null> 
   const propsCtx = positiveInt(props?.default_generation_settings?.n_ctx) ?? positiveInt(props?.n_ctx);
   if (propsCtx) return propsCtx;
 
-  const models = await getJson(`${llm.baseUrl}/models`);
+  const models = await getJson(`${reachableUrl(llm.baseUrl)}/models`);
   const list: any[] = Array.isArray(models?.data) ? models.data : [];
   const entry = list.find((m) => m?.id === llm.model) ?? (list.length === 1 ? list[0] : null);
   // Not llama.cpp's meta.n_ctx_train: that's what the model was trained

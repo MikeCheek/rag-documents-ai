@@ -1,3 +1,4 @@
+import { reachableUrl } from "./local-url";
 import { CohereClient } from "cohere-ai";
 import OpenAI from "openai";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
@@ -16,7 +17,7 @@ export function getLlmClient(settings: LlmSettings) {
 export function getLocalLlmClient(config: NonNullable<AppSettings["localLlm"]>) {
   return new OpenAI({
     apiKey: process.env.LOCAL_LLM_API_KEY || "local",
-    baseURL: config.baseUrl,
+    baseURL: reachableUrl(config.baseUrl),
     fetch: localFetch,
   });
 }
@@ -95,7 +96,7 @@ export function getAgentModel(settings: LlmSettings, options: AgentModelOptions 
   // dropped or leaking into the answer.
   const local = createOpenRouter({
     apiKey: process.env.LOCAL_LLM_API_KEY || "local",
-    baseURL: settings.localLlm.baseUrl,
+    baseURL: reachableUrl(settings.localLlm.baseUrl),
     fetch: withReasoningContentAsReasoning(localFetch),
   }).chat(settings.localLlm.model, reasoningSettings);
   return wrapLanguageModel({ model: local, middleware: extractReasoningMiddleware({ tagName: "think" }) });
