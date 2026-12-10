@@ -4,7 +4,7 @@ vi.mock("@/db", () => ({ getDb: () => ({}), chunksTable: {}, documentFilesTable:
 
 import { chunkPages, chunkText } from "@/lib/rag/chunk";
 import { findFocusSegment, joinHyphenated, rebuildSegments } from "@/lib/rag/document-text";
-import { carryUsage, fileTextUsable, textFromSegments } from "@/lib/rag/rechunk";
+import { carryUsage, fileTextUsable, prepareForIndexing, textFromSegments } from "@/lib/rag/rechunk";
 
 const sentence = (i: number) => `Sentence number ${i} talks about topic ${i % 7} in some detail here.`;
 const body = Array.from({ length: 300 }, (_, i) => sentence(i)).join(" ");
@@ -116,5 +116,30 @@ describe("findFocusSegment", () => {
   it("falls back to the number when the words aren't there", () => {
     expect(findFocusSegment(segments, 3, "words that were never in it")).toBe(3);
     expect(findFocusSegment(segments, 1, null)).toBe(0);
+  });
+});
+
+describe("prepareForIndexing", () => {
+  it("rejoins line-break hyphens page by page, judged on the whole document", () => {
+    const pages = [
+      "Diffusion models learn by sam- pling noise. Pre- training helps.",
+      "Better sampling and pre and training stay distinct words. Fast- er runs.",
+    ];
+    const out = prepareForIndexing({ pages, text: pages.join("\n\n") });
+    expect(out.pages![0]).toBe("Diffusion models learn by sampling noise. Pre-training helps.");
+    expect(out.pages![1]).toContain("Faster runs.");
+    expect(out.text).toBe(out.pages!.join("\n\n"));
+  });
+
+  it("keeps real hyphens and leaves unpaged text as one", () => {
+    const out = prepareForIndexing({ pages: null, text: "Use first- and second-order terms." });
+    expect(out).toEqual({ pages: null, text: "Use first- and second-order terms." });
+  });
+});
+
+describe("carryUsage after rejoining", () => {
+  it("still matches a passage whose words were hyphenated", () => {
+    const old = [{ content: "The sam- pling schedule controls how noise is removed at each step of the process.", usageCount: 4 }];
+    expect(carryUsage(old, ["Intro. The sampling schedule controls how noise is removed at each step of the process."])).toEqual([4]);
   });
 });

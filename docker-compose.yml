@@ -25,6 +25,26 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+    # Time to shut down cleanly on "docker compose down" or a restart,
+    # instead of Docker's 10 seconds before it kills the process.
+    stop_grace_period: 60s
+    restart: unless-stopped
+
+  # A dump of the database a day into ./backups, keeping the newest 7
+  # (scripts/backup-db.sh, which also says how to restore one).
+  backup:
+    image: pgvector/pgvector:pg16
+    entrypoint: ["sh", "/backup-db.sh"]
+    environment:
+      PGPASSWORD: rag
+      BACKUP_EVERY_HOURS: 24
+      BACKUP_KEEP: 7
+    volumes:
+      - ./scripts/backup-db.sh:/backup-db.sh:ro
+      - ./backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
     restart: unless-stopped
 
   app:
@@ -48,6 +68,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Lets the worker finish a database write when the app is replaced.
+    stop_grace_period: 30s
     restart: unless-stopped
 
 volumes:

@@ -8,7 +8,7 @@ import { ocrPdfPages, pagesNeedingOcr } from "@/lib/rag/ocr";
 import { enqueueJob, JobDeferred, saveJobProgress, touchJob, type Job } from "./queue";
 import { summarizeDocument } from "@/lib/rag/document-summary";
 import { contextHeader, passageContextMode, withContext } from "@/lib/rag/passage-context";
-import { carryUsage, loadSourceText } from "@/lib/rag/rechunk";
+import { carryUsage, loadSourceText, prepareForIndexing, TEXT_VERSION } from "@/lib/rag/rechunk";
 
 const EMBED_BATCH = 16;
 
@@ -63,6 +63,7 @@ export async function processIngestJob(job: Job) {
     }
   }
   if (pages) text = pages.join("\n\n");
+  ({ pages, text } = prepareForIndexing({ pages, text }));
 
   if (!text.trim()) {
     throw new Error(
@@ -115,6 +116,7 @@ export async function processIngestJob(job: Job) {
         embeddingModel: currentEmbeddingModel(),
         embeddingContext: context.kind,
         chunkWords: DEFAULT_CHUNK_WORDS,
+        textVersion: TEXT_VERSION,
       })
       .where(eq(documentsTable.id, job.documentId));
   });
@@ -284,7 +286,8 @@ export async function processRechunkJob(job: Job) {
   // job keeps the old split; this one is queued again on the next start).
   if (!doc || doc.status !== "ready" || doc.embeddingModel !== currentEmbeddingModel()) return;
 
-  const source = await loadSourceText(job.documentId);
+  const loaded = await loadSourceText(job.documentId);
+  const source = { ...loaded, ...prepareForIndexing(loaded) };
   const chunks: PagedChunk[] = source.pages ? chunkPages(source.pages) : chunkTextWithSections(source.text);
   if (chunks.length === 0) return; // nothing to split: keep what's there
 
@@ -325,6 +328,7 @@ export async function processRechunkJob(job: Job) {
         language,
         embeddingContext: context.kind,
         chunkWords: DEFAULT_CHUNK_WORDS,
+        textVersion: TEXT_VERSION,
       })
       .where(eq(documentsTable.id, job.documentId));
   });

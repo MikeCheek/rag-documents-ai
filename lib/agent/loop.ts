@@ -262,7 +262,7 @@ The final answer stays focused on the question: lead with the conclusion, then t
 
 function deepResearchPrompt(webAvailable: boolean, maxToolCalls: number): string {
   const gather = webAvailable
-    ? `Gather evidence from both the user's documents (search_documents) and the web (web_search). Search results are only leads: open the 2–4 most promising pages with fetch_web_page and read them before relying on them. Open them together, with several fetch_web_page calls in the same step: they run at the same time. Prefer primary, official and academic sources, and note when a page is undated or may be out of date.`
+    ? `Gather evidence from both the user's documents (search_documents) and the web (web_search). Search results are only leads: open the 2–4 most promising pages with fetch_web_page and read them before relying on them. Open them together, with several fetch_web_page calls in the same step: they run at the same time. Prefer primary, official and academic sources, and note when a page is undated or may be out of date. When the question asks for papers, studies or research, search with web_search category "science": it returns the papers themselves (arXiv, Semantic Scholar, PubMed) with authors, dates and often a PDF, not websites about them; read a paper's PDF with fetch_web_page when its abstract isn't enough.`
     : `Web search isn't set up in this app, so research the user's documents only (list_documents, search_documents), and say in the report that no web sources were consulted.`;
   return `Deep research is on: the user wants a thorough, well-sourced report, not a quick answer.
 

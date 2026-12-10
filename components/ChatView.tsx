@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowUp, BookOpen, Square } from "lucide-react";
+import { ArrowDown, ArrowUp, BookOpen, Square } from "lucide-react";
 import { DocumentScopePicker } from "./DocumentScopePicker";
 import { ContextGauge } from "./ContextGauge";
 import { ComposerOptionsButton, DeepModeChip } from "./ComposerOptions";
@@ -230,6 +230,17 @@ export function ChatView({
   // question. Not while an answer streams in, so earlier messages can be
   // read during a long answer without being pulled back down.
   const scrollPending = useRef<ScrollBehavior | null>(null);
+  // The chat doesn't follow a streaming answer; this shows a button back
+  // down once the reader is more than a screenful-ish above the end.
+  const [awayFromBottom, setAwayFromBottom] = useState(false);
+  const checkAway = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setAwayFromBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 240);
+  }, []);
+  // Content grows without a scroll event while an answer streams.
+  useEffect(checkAway, [messages, loadingHistory, checkAway]);
+  const jumpToLatest = () => scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || !scrollPending.current || loadingHistory) return;
@@ -524,7 +535,7 @@ export function ChatView({
   return (
     <div className="flex-1 flex min-w-0">
       <div className="flex-1 flex flex-col min-w-0">
-        <div ref={scrollRef} className="flex-1 overflow-y-auto">
+        <div ref={scrollRef} onScroll={checkAway} className="flex-1 overflow-y-auto">
           {mode === "agent" && <AgentModelWarning />}
           {loadingHistory ? (
             <p className="text-sm text-paper-400 py-16 text-center">Loading conversation...</p>
@@ -584,6 +595,22 @@ export function ChatView({
                   />
                 );
               })}
+            </div>
+          )}
+          {awayFromBottom && messages.length > 0 && !loadingHistory && (
+            // Sticky at the bottom of the scroll area, above the composer.
+            <div className="sticky bottom-4 h-0 flex justify-center pointer-events-none">
+              <button
+                type="button"
+                onClick={jumpToLatest}
+                className="pointer-events-auto -translate-y-full flex items-center gap-1.5 rounded-full border border-ink-500 bg-ink-800/95 px-3 py-1.5 text-xs text-paper-200 shadow-card hover:border-brass-400/60 hover:text-paper-100 transition-colors"
+              >
+                {messages.some((m) => m.isStreaming) && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-brass-300 animate-pulse" aria-hidden />
+                )}
+                <ArrowDown className="h-3.5 w-3.5" aria-hidden />
+                {messages.some((m) => m.isStreaming) ? "Answer in progress" : "Jump to latest"}
+              </button>
             </div>
           )}
         </div>

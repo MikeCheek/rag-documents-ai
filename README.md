@@ -100,6 +100,10 @@ which one is on.
   ("3 searches · 2 pages read · 5 of 16 steps") and ends with a report:
   Summary, Findings, and Gaps and caveats. Without web search set up, it
   researches your documents only and says so.
+- **Papers, not pages about them.** When a question asks for papers or
+  studies, the agent searches SearXNG's science engines (arXiv, Semantic
+  Scholar, PubMed…). Results come with authors, date and usually a PDF, so
+  **Add PDF to shelf** adds the paper itself.
 
 When the step budget runs out, the agent always writes its answer from what
 it has found, rather than stopping without one.
@@ -252,6 +256,12 @@ model. On every start, the app updates the database schema automatically.
 | Update after `git pull` | `docker compose up -d --build` |
 | Stop (data is kept) | `docker compose down` |
 | Stop and **delete all data** | `docker compose down -v` |
+| Restore a backup (replaces the current data) | `docker compose exec -T db pg_restore -U rag -d rag --clean --if-exists < backups/rag-<date>.dump` |
+
+- **Backups:** a `backup` service dumps the database once a day into
+  `backups/` next to `docker-compose.yml`, keeping the newest 7. If the
+  computer is off at the usual time, it backs up within an hour of the next
+  start. The dumps are outside Docker, so they survive `docker compose down -v`.
 
 - Settings come from `.env.local`, except the database, which is the bundled
   one. To use another database, such as Supabase, put
@@ -355,7 +365,7 @@ flowchart TB
         direction LR
         O{"Scanned<br/>pages?"} -- yes --> OCR["OCR<br/>tesseract.js"] --> L["Detect language"]
         O -- no --> L
-        L --> C["Split into 180-word passages<br/>by sentence, tables kept whole"] --> E["Embed locally<br/>multilingual-e5-small"] --> V[("pgvector")]
+        L --> C["Rejoin words split by line-break hyphens<br/>then split into 180-word passages<br/>by sentence, tables kept whole"] --> E["Embed locally<br/>multilingual-e5-small"] --> V[("pgvector")]
         V --> S["Summary and topics<br/>one LLM call"]
     end
     up --> bg

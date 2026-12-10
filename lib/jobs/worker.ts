@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb, documentsTable } from "@/db";
 import { describeError } from "@/lib/db-errors";
 import { currentEmbeddingModel, LEGACY_EMBEDDING_MODEL } from "@/lib/rag/embeddings";
@@ -20,6 +20,7 @@ import {
   processSummarizeJob,
 } from "./processors";
 import { DEFAULT_CHUNK_WORDS } from "@/lib/rag/chunk";
+import { TEXT_VERSION } from "@/lib/rag/rechunk";
 import { tidySummary } from "@/lib/rag/document-summary";
 import { prepareIfMorning } from "@/lib/daily/extract";
 import { passageContextMode } from "@/lib/rag/passage-context";
@@ -174,7 +175,10 @@ export async function reconcileDocuments() {
       and(
         eq(documentsTable.status, "ready"),
         eq(documentsTable.embeddingModel, currentEmbeddingModel()),
-        sql`${documentsTable.chunkWords} is distinct from ${DEFAULT_CHUNK_WORDS}`
+        or(
+          sql`${documentsTable.chunkWords} is distinct from ${DEFAULT_CHUNK_WORDS}`,
+          lt(documentsTable.textVersion, TEXT_VERSION)
+        )
       )
     );
   let queuedResplit = 0;
@@ -183,7 +187,7 @@ export async function reconcileDocuments() {
     await enqueueJob({ type: "rechunk", documentId: id });
     queuedResplit++;
   }
-  if (queuedResplit) console.log(`Queued ${queuedResplit} document(s) to split again into ${DEFAULT_CHUNK_WORDS}-word passages.`);
+  if (queuedResplit) console.log(`Queued ${queuedResplit} document(s) to split again (${DEFAULT_CHUNK_WORDS}-word passages, text version ${TEXT_VERSION}).`);
 
   // Summaries saved before tidySummary held them to 3 sentences and 8
   // topics: tidied in place, once (a tidy entry is left unchanged).

@@ -39,6 +39,9 @@ export const documentsTable = pgTable("documents", {
   // Passage size the document was split with; null = before this was
   // recorded. Re-split in the background when it differs (lib/rag/rechunk.ts).
   chunkWords: integer("chunk_words"),
+  // How the text was prepared before splitting (TEXT_VERSION in
+  // lib/rag/rechunk.ts); re-split in the background when it's older.
+  textVersion: integer("text_version").notNull().default(0),
   // Set when the document was added from a web page ("Add to shelf").
   sourceUrl: text("source_url"),
   // Catalogue entry written after indexing (lib/rag/document-summary.ts).

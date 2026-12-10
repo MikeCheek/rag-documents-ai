@@ -10,3 +10,6 @@ eval/questions.json
 eval/results/
 eval/cache/
 *.tsbuildinfo
+
+# Database dumps (scripts/backup-db.sh)
+backups/

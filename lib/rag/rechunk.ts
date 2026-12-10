@@ -8,9 +8,35 @@
 
 import { asc, eq } from "drizzle-orm";
 import { getDb, chunksTable, documentFilesTable } from "@/db";
-import { rebuildSegments, type TextSegment } from "./document-text";
+import { hyphenVocabulary, joinHyphenated, rebuildSegments, type TextSegment } from "./document-text";
 import { extractText } from "./extract-text";
 import { pagesNeedingOcr } from "./ocr";
+
+/**
+ * How a document's text is prepared before splitting. Raise it when that
+ * changes, so existing documents are re-split in the background.
+ * 1: words the PDF hyphenated across lines are rejoined ("sam- pling"),
+ * so keyword search and embeddings see the whole word.
+ */
+export const TEXT_VERSION = 1;
+
+/**
+ * The text as it's split into passages: page by page or whole, with
+ * line-break hyphens rejoined using the whole document's vocabulary
+ * (lib/rag/document-text.ts), so a word split on one page is judged by
+ * how the rest of the document writes it.
+ */
+export function prepareForIndexing(source: { pages: string[] | null; text: string }): {
+  pages: string[] | null;
+  text: string;
+} {
+  const vocabulary = hyphenVocabulary(source.text);
+  if (source.pages) {
+    const pages = source.pages.map((p) => joinHyphenated(p, vocabulary));
+    return { pages, text: pages.join("\n\n") };
+  }
+  return { pages: null, text: joinHyphenated(source.text, vocabulary) };
+}
 
 export type SourceText = {
   pages: string[] | null;
@@ -78,7 +104,10 @@ export async function loadSourceText(documentId: string): Promise<SourceText & {
 
 export type OldChunk = { content: string; usageCount: number };
 
-const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+// Hyphen-insensitive, so a passage still matches once its line-break
+// hyphens are rejoined ("sam- pling" vs "sampling").
+const norm = (s: string) =>
+  s.replace(/(\p{L})-\s+(?=\p{L})/gu, "$1").replace(/\s+/g, " ").trim().toLowerCase();
 
 /**
  * Carries the dashboard's "times used" over to the new passages: each new

@@ -94,6 +94,12 @@ export const BUILTIN_TOOL_DEFINITIONS = [
             type: "number",
             description: "Max number of results to return (1-10, default 5).",
           },
+          category: {
+            type: "string",
+            enum: ["general", "science"],
+            description:
+              'Use "science" to find research papers and studies (arXiv, Semantic Scholar, PubMed...): results come with authors, publication date and often a PDF. Default "general" for everything else.',
+          },
         },
         required: ["query"],
       },
@@ -365,7 +371,10 @@ export type BuiltinToolOutcome = {
 const WEB_SEARCH_TIMEOUT_MS = 10_000;
 const WEB_SEARCH_MAX_SNIPPET_CHARS = 500;
 
-async function execWebSearch(args: { query?: string; limit?: number }, searxngBaseUrl: string | null) {
+async function execWebSearch(
+  args: { query?: string; limit?: number; category?: string },
+  searxngBaseUrl: string | null
+) {
   const query = String(args.query ?? "").trim();
   if (!query) throw new Error("query is required");
 
@@ -379,6 +388,8 @@ async function execWebSearch(args: { query?: string; limit?: number }, searxngBa
   const url = new URL("/search", searxngBaseUrl);
   url.searchParams.set("q", query);
   url.searchParams.set("format", "json");
+  const science = args.category === "science";
+  if (science) url.searchParams.set("categories", "science");
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), WEB_SEARCH_TIMEOUT_MS);
@@ -399,7 +410,12 @@ async function execWebSearch(args: { query?: string; limit?: number }, searxngBa
     const rawResults = Array.isArray(data?.results) ? data.results : [];
 
     if (rawResults.length === 0) {
-      return { results: [], note: "No web results found for this query." };
+      return {
+        results: [],
+        note: science
+          ? 'No papers found for this query. Try other keywords, or category "general".'
+          : "No web results found for this query.",
+      };
     }
 
     return {
@@ -410,11 +426,29 @@ async function execWebSearch(args: { query?: string; limit?: number }, searxngBa
         snippet: String(r?.content ?? "").slice(0, WEB_SEARCH_MAX_SNIPPET_CHARS),
         // SearXNG's academic engines (arXiv, Semantic Scholar...) give the paper's PDF.
         ...(typeof r?.pdf_url === "string" && /^https?:\/\//i.test(r.pdf_url) && { pdfUrl: r.pdf_url }),
+        ...(science && paperDetails(r)),
       })),
     };
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/**
+ * What the science engines add to a paper: who wrote it, when, where.
+ * Only fields present in the result; short, since every token counts.
+ */
+export function paperDetails(r: any): { authors?: string; published?: string; venue?: string } {
+  const out: { authors?: string; published?: string; venue?: string } = {};
+  const names = (Array.isArray(r?.authors) ? r.authors : typeof r?.authors === "string" ? [r.authors] : [])
+    .map((a: unknown) => String(a).trim())
+    .filter(Boolean);
+  if (names.length) out.authors = names.length > 3 ? `${names.slice(0, 3).join(", ")} et al.` : names.join(", ");
+  const date = typeof r?.publishedDate === "string" ? r.publishedDate.slice(0, 10) : "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) out.published = date;
+  const venue = [r?.journal, r?.publisher].find((v) => typeof v === "string" && v.trim());
+  if (venue) out.venue = String(venue).trim().slice(0, 120);
+  return out;
 }
 
 /**
