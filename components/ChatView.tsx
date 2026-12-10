@@ -200,6 +200,7 @@ export function ChatView({
       })
       .then((json: { messages?: StoredChatMessage[]; context?: ContextUsage | null }) => {
         if (cancelled || !json.messages) return;
+        scrollPending.current = "auto";
         setMessages(json.messages.map(storedToChatMessage));
         setContext(json.context ?? null);
         // Reopening a chat restores the "Search in" choice its last
@@ -225,9 +226,16 @@ export function ChatView({
     el.style.height = `${el.scrollHeight}px`;
   }, [input]);
 
+  // Scrolls to the end only when asked: on opening a chat and on sending a
+  // question. Not while an answer streams in, so earlier messages can be
+  // read during a long answer without being pulled back down.
+  const scrollPending = useRef<ScrollBehavior | null>(null);
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages]);
+    const el = scrollRef.current;
+    if (!el || !scrollPending.current || loadingHistory) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: scrollPending.current });
+    scrollPending.current = null;
+  }, [messages, loadingHistory]);
 
   useEffect(() => {
     return () => {
@@ -294,6 +302,7 @@ export function ChatView({
       editGroupId,
     };
 
+    scrollPending.current = "smooth";
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
 
     function update(patch: Partial<ChatMessage>) {
