@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import type { DocumentRecord } from "@/types";
+import { findFocusSegment } from "@/lib/rag/document-text";
 import { cn, formatBytes, relativeTime } from "@/lib/utils";
 
 type Segment = { chunkIndex: number; text: string; pageStart: number | null; pageEnd: number | null };
@@ -48,14 +49,17 @@ export default function DocumentReaderPage({ params }: { params: { id: string } 
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<View>("text");
   const [focusChunk, setFocusChunk] = useState<number | null>(null);
+  const [focusNear, setFocusNear] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [matchIndex, setMatchIndex] = useState(0);
   const textRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const chunk = new URLSearchParams(window.location.search).get("chunk");
+    const search = new URLSearchParams(window.location.search);
+    const chunk = search.get("chunk");
     const chunkIndex = chunk !== null && /^\d+$/.test(chunk) ? Number(chunk) : null;
     setFocusChunk(chunkIndex);
+    setFocusNear(search.get("near"));
 
     let cancelled = false;
     fetch(`/api/documents/${encodeURIComponent(params.id)}/content`)
@@ -85,9 +89,11 @@ export default function DocumentReaderPage({ params }: { params: { id: string } 
 
   // The cited passage. One that only repeated the previous passage has no
   // segment of its own, so the nearest earlier one stands in.
+  // A link with words from the passage finds it by them, which still works
+  // after the document was split again with other passage numbers.
   const focusSegment = useMemo(
-    () => (focusChunk === null ? null : [...segments].reverse().find((s) => s.chunkIndex <= focusChunk)?.chunkIndex ?? null),
-    [focusChunk, segments]
+    () => findFocusSegment(segments, focusChunk, focusNear),
+    [focusChunk, focusNear, segments]
   );
 
   // Scroll to the cited passage once the text is on screen.

@@ -10,6 +10,7 @@ const LABEL: Record<string, { active: string; noun: [string, string] }> = {
   reembed: { active: "Re-indexing", noun: ["document", "documents"] },
   summarize: { active: "Summarizing", noun: ["document", "documents"] },
   contextualize: { active: "Improving search for", noun: ["document", "documents"] },
+  rechunk: { active: "Re-splitting", noun: ["document", "documents"] },
 };
 
 function describe(type: string, n: number) {

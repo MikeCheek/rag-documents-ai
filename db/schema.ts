@@ -35,6 +35,9 @@ export const documentsTable = pgTable("documents", {
   // What the vectors were embedded with besides the passage: null or
   // 'none', 'title' or 'summary' (lib/rag/passage-context.ts).
   embeddingContext: text("embedding_context"),
+  // Passage size the document was split with; null = before this was
+  // recorded. Re-split in the background when it differs (lib/rag/rechunk.ts).
+  chunkWords: integer("chunk_words"),
   // Set when the document was added from a web page ("Add to shelf").
   sourceUrl: text("source_url"),
   // Catalogue entry written after indexing (lib/rag/document-summary.ts).

@@ -34,6 +34,7 @@ async function main() {
   const { asc, eq } = await import("drizzle-orm");
   const { getDb, chunksTable, documentsTable } = await import("@/db");
   const { rebuildSegments } = await import("@/lib/rag/document-text");
+  const { textFromSegments } = await import("@/lib/rag/rechunk");
   const { chunkPages, chunkText } = await import("@/lib/rag/chunk");
   const { getLemmaTokens } = await import("@/lib/rag/local-nlp");
   const { bm25Rank } = await import("@/lib/rag/bm25");
@@ -56,15 +57,7 @@ async function main() {
       .from(chunksTable)
       .where(eq(chunksTable.documentId, doc.id))
       .orderBy(asc(chunksTable.chunkIndex));
-    const segments = rebuildSegments(rows);
-    if (segments.every((s) => s.pageStart !== null)) {
-      const byPage = new Map<number, string[]>();
-      for (const s of segments) byPage.set(s.pageStart!, [...(byPage.get(s.pageStart!) ?? []), s.text]);
-      const last = Math.max(...byPage.keys());
-      texts.push({ name: doc.name, pages: Array.from({ length: last }, (_, i) => (byPage.get(i + 1) ?? []).join(" ")), text: "" });
-    } else {
-      texts.push({ name: doc.name, pages: null, text: segments.map((s) => s.text).join(" ") });
-    }
+    texts.push({ name: doc.name, ...textFromSegments(rebuildSegments(rows)) });
   }
   console.log(`${docs.length} documents, ${cases.length} questions\n`);
 

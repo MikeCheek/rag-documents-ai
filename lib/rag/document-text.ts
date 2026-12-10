@@ -58,3 +58,37 @@ export function rebuildSegments(chunks: ChunkRow[]): TextSegment[] {
   }
   return segments;
 }
+
+const normalize = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+
+/**
+ * The segment a citation link points at. Words from the passage (`near`)
+ * win when they're found, even across a segment boundary: passage numbers
+ * change when a document is split again. Otherwise the passage number, or
+ * the nearest earlier segment for a passage that only repeated the one
+ * before it.
+ */
+export function findFocusSegment(
+  segments: Pick<TextSegment, "chunkIndex" | "text">[],
+  chunkIndex: number | null,
+  near: string | null
+): number | null {
+  const probe = near ? normalize(near) : "";
+  if (probe.length >= 10) {
+    let joined = "";
+    const starts: number[] = [];
+    for (const s of segments) {
+      if (joined) joined += " ";
+      starts.push(joined.length);
+      joined += normalize(s.text);
+    }
+    const at = joined.indexOf(probe);
+    if (at >= 0) {
+      let i = starts.length - 1;
+      while (i > 0 && starts[i] > at) i--;
+      return segments[i].chunkIndex;
+    }
+  }
+  if (chunkIndex === null) return null;
+  return [...segments].reverse().find((s) => s.chunkIndex <= chunkIndex)?.chunkIndex ?? null;
+}

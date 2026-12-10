@@ -1,6 +1,6 @@
 import { asc, eq } from "drizzle-orm";
 import { getDb, chunksTable, documentsTable } from "@/db";
-import { chunkPages, chunkTextWithSections, type PagedChunk } from "@/lib/rag/chunk";
+import { chunkPages, chunkTextWithSections, DEFAULT_CHUNK_WORDS, type PagedChunk } from "@/lib/rag/chunk";
 import { currentEmbeddingModel, generateEmbeddings } from "@/lib/rag/embeddings";
 import { computeCentroid } from "@/lib/rag/clustering";
 import { detectLanguage } from "@/lib/rag/language";
@@ -8,6 +8,7 @@ import { ocrPdfPages, pagesNeedingOcr } from "@/lib/rag/ocr";
 import { enqueueJob, JobDeferred, saveJobProgress, touchJob, type Job } from "./queue";
 import { summarizeDocument } from "@/lib/rag/document-summary";
 import { contextHeader, passageContextMode, withContext } from "@/lib/rag/passage-context";
+import { carryUsage, loadSourceText } from "@/lib/rag/rechunk";
 
 const EMBED_BATCH = 16;
 
@@ -113,6 +114,7 @@ export async function processIngestJob(job: Job) {
         language,
         embeddingModel: currentEmbeddingModel(),
         embeddingContext: context.kind,
+        chunkWords: DEFAULT_CHUNK_WORDS,
       })
       .where(eq(documentsTable.id, job.documentId));
   });
@@ -259,4 +261,72 @@ export async function processContextualizeJob(job: Job) {
       })
       .where(eq(documentsTable.id, job.documentId));
   });
+}
+
+/**
+ * Splits a ready document again into passages of the current size
+ * (lib/rag/rechunk.ts) and embeds them. The old passages stay searchable
+ * until the new ones replace them in one transaction, so the document is
+ * never unavailable; its summary is kept.
+ */
+export async function processRechunkJob(job: Job) {
+  const db = getDb();
+  const [doc] = await db
+    .select({
+      name: documentsTable.name,
+      summary: documentsTable.summary,
+      status: documentsTable.status,
+      embeddingModel: documentsTable.embeddingModel,
+    })
+    .from(documentsTable)
+    .where(eq(documentsTable.id, job.documentId));
+  // Deleted, failed, or waiting to be re-embedded for a new model (that
+  // job keeps the old split; this one is queued again on the next start).
+  if (!doc || doc.status !== "ready" || doc.embeddingModel !== currentEmbeddingModel()) return;
+
+  const source = await loadSourceText(job.documentId);
+  const chunks: PagedChunk[] = source.pages ? chunkPages(source.pages) : chunkTextWithSections(source.text);
+  if (chunks.length === 0) return; // nothing to split: keep what's there
+
+  const language = detectLanguage(sampleForLanguage(chunks.map((c) => c.content)));
+  const context = contextHeader(doc);
+  // Quietly, as for contextual embeddings: the document stays "ready".
+  const texts = withContext(context.header, chunks);
+  const embeddings: number[][] = [];
+  for (let i = 0; i < texts.length; i += EMBED_BATCH) {
+    embeddings.push(...(await generateEmbeddings(texts.slice(i, i + EMBED_BATCH), "passage")));
+    await touchJob(job.id);
+  }
+  const usage = carryUsage(source.oldChunks, chunks.map((c) => c.content));
+
+  await db.transaction(async (tx) => {
+    await tx.delete(chunksTable).where(eq(chunksTable.documentId, job.documentId));
+    for (let i = 0; i < chunks.length; i += 200) {
+      await tx.insert(chunksTable).values(
+        chunks.slice(i, i + 200).map((chunk, j) => ({
+          documentId: job.documentId,
+          chunkIndex: i + j,
+          content: chunk.content,
+          pageStart: chunk.pageStart,
+          pageEnd: chunk.pageEnd,
+          section: chunk.section ?? null,
+          tsConfig: language,
+          embedding: embeddings[i + j],
+          usageCount: usage[i + j],
+        }))
+      );
+    }
+    await tx
+      .update(documentsTable)
+      .set({
+        chunkCount: chunks.length,
+        charCount: source.text.trim().length,
+        centroidEmbedding: computeCentroid(embeddings),
+        language,
+        embeddingContext: context.kind,
+        chunkWords: DEFAULT_CHUNK_WORDS,
+      })
+      .where(eq(documentsTable.id, job.documentId));
+  });
+  console.log(`Re-split ${doc.name} into ${chunks.length} passages (from its ${source.from === "file" ? "original file" : "stored passages"}).`);
 }

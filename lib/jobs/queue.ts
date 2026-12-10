@@ -8,7 +8,7 @@ import { getDb, jobsTable } from "@/db";
 // once its lock goes stale; long jobs refresh the lock as they make
 // progress (touchJob), so they're never mistaken for dead ones.
 
-export type JobType = "ingest" | "reembed" | "summarize" | "contextualize";
+export type JobType = "ingest" | "reembed" | "summarize" | "contextualize" | "rechunk";
 
 export type IngestPayload = {
   /** One entry per page for paged formats (PDF), else null. */

@@ -12,7 +12,14 @@ import {
   failJob,
   type Job,
 } from "./queue";
-import { processContextualizeJob, processIngestJob, processReembedJob, processSummarizeJob } from "./processors";
+import {
+  processContextualizeJob,
+  processIngestJob,
+  processRechunkJob,
+  processReembedJob,
+  processSummarizeJob,
+} from "./processors";
+import { DEFAULT_CHUNK_WORDS } from "@/lib/rag/chunk";
 import { tidySummary } from "@/lib/rag/document-summary";
 import { passageContextMode } from "@/lib/rag/passage-context";
 
@@ -31,6 +38,7 @@ export async function processJob(job: Job) {
   if (job.type === "reembed") return processReembedJob(job);
   if (job.type === "summarize") return processSummarizeJob(job);
   if (job.type === "contextualize") return processContextualizeJob(job);
+  if (job.type === "rechunk") return processRechunkJob(job);
   throw new Error(`Unknown job type: ${job.type}`);
 }
 
@@ -153,6 +161,28 @@ export async function reconcileDocuments() {
     queuedContext++;
   }
   if (queuedContext) console.log(`Queued ${queuedContext} document(s) to embed again (PASSAGE_CONTEXT=${mode}).`);
+
+  // Documents split with another passage size than the current one
+  // (lib/rag/rechunk.ts), including all from before it was recorded:
+  // re-split quietly, one job each. Not those waiting for a new model's
+  // re-embedding or still being processed.
+  const resplit = await db
+    .select({ id: documentsTable.id })
+    .from(documentsTable)
+    .where(
+      and(
+        eq(documentsTable.status, "ready"),
+        eq(documentsTable.embeddingModel, currentEmbeddingModel()),
+        sql`${documentsTable.chunkWords} is distinct from ${DEFAULT_CHUNK_WORDS}`
+      )
+    );
+  let queuedResplit = 0;
+  for (const { id } of resplit) {
+    if (active.has(id) || stale.some((s) => s.id === id)) continue;
+    await enqueueJob({ type: "rechunk", documentId: id });
+    queuedResplit++;
+  }
+  if (queuedResplit) console.log(`Queued ${queuedResplit} document(s) to split again into ${DEFAULT_CHUNK_WORDS}-word passages.`);
 
   // Summaries saved before tidySummary held them to 3 sentences and 8
   // topics: tidied in place, once (a tidy entry is left unchanged).

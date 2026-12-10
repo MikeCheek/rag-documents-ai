@@ -80,7 +80,7 @@ export function SourcesDrawer({
               {s.content}
             </p>
             <Link
-              href={`/shelf/${s.documentId}${typeof s.chunkIndex === "number" ? `?chunk=${s.chunkIndex}` : ""}`}
+              href={readerLink(s)}
               target="_blank"
               className="mt-2 inline-flex items-center gap-1 text-xs text-paper-400 hover:text-brass-300 transition-colors"
               title="Read this passage in the full document"
@@ -103,4 +103,22 @@ export function SourcesDrawer({
       </div>
     </aside>
   );
+}
+
+/**
+ * The reader, at a cited passage. Besides its number, the link carries a
+ * few words from the passage: a document split again later
+ * (lib/rag/rechunk.ts) has other passage numbers, and the reader finds the
+ * passage by its words instead.
+ */
+function readerLink(s: { documentId: string; chunkIndex?: number | null; content: string }) {
+  const params = new URLSearchParams();
+  if (typeof s.chunkIndex === "number") params.set("chunk", String(s.chunkIndex));
+  const words = s.content.split(/\s+/).filter(Boolean);
+  // From the middle: a passage's start repeats the end of the one before.
+  const mid = Math.floor(words.length / 2);
+  const near = words.slice(Math.max(0, mid - 4), mid + 4).join(" ");
+  if (near) params.set("near", near);
+  const query = params.toString();
+  return `/shelf/${s.documentId}${query ? `?${query}` : ""}`;
 }
