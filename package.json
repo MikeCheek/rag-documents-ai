@@ -14,6 +14,8 @@
     "db:migrate": "node scripts/migrate.mjs",
     "eval": "tsx scripts/eval-retrieval.ts",
     "eval:generate": "tsx scripts/eval-generate.ts",
+    "eval:answers": "tsx scripts/eval-answers.ts",
+    "eval:index": "tsx scripts/eval-index.ts",
     "worker": "tsx scripts/worker.ts",
     "docker:up": "docker compose up -d --build",
     "docker:down": "docker compose down",

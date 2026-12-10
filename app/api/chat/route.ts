@@ -24,10 +24,14 @@ import { isOverviewQuestion, shelfOverview } from "@/lib/rag/shelf-lookup";
 import { TimingCollector, persistTimings } from "@/lib/rag/timing";
 import { openrouterLimiter } from "@/lib/rag/rate-limiter";
 import type { AppSettings, ChatMode, WebSource } from "@/types";
-import { formatPages, isUuid } from "@/lib/utils";
-import { RICH_FORMATTING_GUIDE } from "@/lib/rich/prompt";
+import { isUuid } from "@/lib/utils";
 import { describeError } from "@/lib/db-errors";
-import { expandWithNeighbors } from "@/lib/rag/context";
+import {
+  citablePassages,
+  citablePassagesWithoutNeighbors,
+  ragSystemPrompt,
+  ragUserMessage,
+} from "@/lib/rag/answer-prompt";
 import { checkCitations, type CitationCheck } from "@/lib/rag/citation-check";
 import type { Source } from "@/types";
 
@@ -35,17 +39,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
-const SYSTEM_PROMPT_BASE = `You are a careful research assistant that answers questions using only the excerpts provided in <context>. Each excerpt is labeled with a source number like [1], [2], etc.
 
-Rules:
-1. Answer using only information found in the context. Do not use outside knowledge.
-2. Cite every factual claim with the matching source number in square brackets, e.g. "The mitochondria produces ATP [2]." Cite inline, right after the claim.
-3. If multiple sources support a claim, cite all of them, e.g. [1][3].
-4. If the context does not contain enough information to answer, say so plainly and explain what's missing. Do not guess or invent facts.
-5. Write in clear, well-organized prose (short paragraphs or a list when helpful). Do not repeat the question back.
-6. For math, chemistry, or nuclear notation, write LaTeX delimited with single dollar signs for inline (e.g. $E=mc^2$) and double dollar signs for standalone equations (e.g. $$...$$). Do not use \\( \\) or \\[ \\] delimiters.
-
-${RICH_FORMATTING_GUIDE}`;
 
 export async function POST(req: NextRequest) {
   const { stream, send, close } = createEventStream();
@@ -315,16 +309,7 @@ export async function POST(req: NextRequest) {
         // Each source carries its neighboring passages, for context the
         // chunk boundary would otherwise cut off (lib/rag/context.ts).
         const verdictNote = retrievalCheck ? verdictInstruction(retrievalCheck) : null;
-        const systemPrompt = [
-          SYSTEM_PROMPT_BASE,
-          overview
-            ? `The question is about the documents as a whole. Answer it from this overview of every document (their summaries), and cite passages [n] only where you use them.\n\n${overview}`
-            : null,
-          verdictNote,
-          summary ? `Earlier conversation summary, for context:\n${summary}` : null,
-        ]
-          .filter(Boolean)
-          .join("\n\n");
+        const systemPrompt = ragSystemPrompt({ overview, verdictNote, summary });
         // What's left of the window for passages once everything else in
         // the request, and room for the answer, is counted. Matters on
         // small local windows (8K), where all the retrieved passages with
@@ -369,7 +354,7 @@ export async function POST(req: NextRequest) {
                   ...history.map((m) => ({ role: m.role, content: m.content })),
                   {
                     role: "user",
-                    content: `<context>\n${context}\n</context>\n\nQuestion: ${query}`,
+                    content: ragUserMessage(context, query),
                   },
                 ],
               },
@@ -494,29 +479,9 @@ async function saveFailedTurn(
   }
 }
 
-/**
- * Sources as the model sees them: a label (document, page) plus the
- * passage with its neighbors stitched on. Used both to build the RAG
- * prompt and to check the answer's citations against the same text.
- */
 /** Web sources as the browser and the database keep them: no page text. */
 function slimWebSources(webSources: WebSource[]): WebSource[] {
   return webSources.map(({ content: _content, ...rest }) => rest);
-}
-
-function citablePassagesWithoutNeighbors(sources: Source[]): string[] {
-  return sources.map((s, i) => {
-    const pages = formatPages(s.pageStart, s.pageEnd);
-    return `[${i + 1}] (from "${s.documentName}"${pages ? `, ${pages}` : ""})\n${s.content}`;
-  });
-}
-
-async function citablePassages(sources: Source[]): Promise<string[]> {
-  const expanded = await expandWithNeighbors(sources);
-  return sources.map((s, i) => {
-    const pages = formatPages(s.pageStart, s.pageEnd);
-    return `[${i + 1}] (from "${s.documentName}"${pages ? `, ${pages}` : ""})\n${expanded.get(s.chunkId) ?? s.content}`;
-  });
 }
 
 /** Never lets a checking bug break an answer that was already produced. */

@@ -7,4 +7,6 @@ node_modules
 
 # Retrieval eval questions (yours, about your documents)
 eval/questions.json
+eval/results/
+eval/cache/
 *.tsbuildinfo

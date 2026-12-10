@@ -93,3 +93,28 @@ describe("generating questions", async () => {
     expect(parseUnanswerableReply("none")).toEqual([]);
   });
 });
+
+describe("judging answers", async () => {
+  const { parseJudge, summarizeAnswers, judgeRequest } = await import("@/lib/eval/judge");
+
+  it("reads the judge's verdict, with or without clean JSON", () => {
+    expect(parseJudge('{"verdict": "Correct", "reason": "matches"}')).toEqual({ verdict: "correct", reason: "matches" });
+    expect(parseJudge("<think>hm</think> The answer is partial.")).toEqual({ verdict: "partial", reason: "" });
+    expect(parseJudge("unclear")).toBeNull();
+  });
+
+  it("counts verdicts, and made-up answers to unanswerable questions", () => {
+    const s = summarizeAnswers([
+      { unanswerable: false, verdict: "correct", citationIssues: 0, seconds: 2 },
+      { unanswerable: false, verdict: "wrong", citationIssues: 2, seconds: 4 },
+      { unanswerable: true, verdict: "declined", citationIssues: 0, seconds: 1 },
+      { unanswerable: true, verdict: "wrong", citationIssues: 0, seconds: 1 },
+    ]);
+    expect(s).toMatchObject({ answerable: 2, correct: 1, wrong: 1, unanswerable: 2, madeUp: 1, citationIssuesPerAnswer: 0.5, secondsPerAnswer: 2 });
+  });
+
+  it("includes the reference passage only when there is one", () => {
+    expect(judgeRequest("q?", "a", "ref")).toContain("Reference passage:\nref");
+    expect(judgeRequest("q?", "a", null)).not.toContain("Reference");
+  });
+});
