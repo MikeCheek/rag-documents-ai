@@ -12,8 +12,9 @@ Two ways to answer:
   MCP servers.
 
 Embeddings, OCR, keyword search and reranking all run locally, so the only
-paid call is the LLM (via [OpenRouter](https://openrouter.ai), with free
-models by default).
+paid call is the LLM: through [OpenRouter](https://openrouter.ai), with free
+models by default, or a model on your own machine (any OpenAI-compatible
+server, such as llama.cpp, LM Studio or Local AI Lab).
 
 ![An answer with a timeline diagram drawn from the documents, cited sources under it, and the Sources panel open](docs/screenshots/chat-rich.png)
 
@@ -51,9 +52,57 @@ models by default).
 - **Long chats are compacted automatically**: when the next question
   wouldn't fit, older messages are summarized first. The model gets the
   summary plus the recent messages, and the full history stays on screen.
+- **Retrieval check** (RAG mode): before answering, the app checks that the
+  passages it found actually answer the question. If they don't, it searches
+  once more with the question reworded, and if they still fall short, the
+  answer says what your documents don't cover instead of filling the gap.
 - Each answer shows its mode, number of LLM calls and time taken.
+- **Background work** (indexing, summaries, re-embedding) shows in the top
+  bar while it runs, with details on click.
 
 ![A question limited to 3 documents with "Search in", answered by Agent mode](docs/screenshots/search-in.png)
+
+### Today's extract
+
+![The new-chat screen with today's extract: a passage from the Shelf explained in plain words, with a question to think about](docs/screenshots/daily-extract.png)
+
+Once a day, the new-chat screen shows one passage from your Shelf, with a
+short explanation and a question to think about, written by the model in
+the passage's language. **Read in document** opens it in the reader;
+**Ask about this** puts the question in the prompt bar, limited to that
+document. The ✕ hides it until tomorrow.
+
+- It's prepared in the background from 06:00 in your time zone, so it's
+  ready when you open the app and never waits on the model.
+- Every document is equally likely, so a long textbook doesn't crowd out
+  the papers. A passage is never shown twice, and a document shown in the
+  last two weeks waits while others remain.
+- It skips passages that don't read well on their own: references,
+  tables, formulas, glossaries and text the PDF mangled.
+
+### Deep thinking and Deep research
+
+![The + menu under the prompt bar with Deep thinking and Deep research](docs/screenshots/composer-modes.png)
+
+The **+** button in the prompt bar turns on one of two deep modes, for a
+single message. Both run in Agent mode, and a tag next to "Search in" shows
+which one is on.
+
+- **Deep thinking** reasons before answering and checks the answer against
+  its sources. With a model that reasons (Qwen3, DeepSeek R1, gpt-oss…) the
+  reasoning streams live in the **Thinking** panel. With one that doesn't,
+  it writes a draft, then reviews it in one extra call and fixes what the
+  sources don't support. The answer is marked "reasoned" or "draft
+  reviewed", and the menu says which one your model will do.
+- **Deep research** plans sub-questions, searches your documents and the
+  web, and opens the most promising pages, several at a time, instead of
+  relying on search snippets. It gets at least 16 steps, shows its progress
+  ("3 searches · 2 pages read · 5 of 16 steps") and ends with a report:
+  Summary, Findings, and Gaps and caveats. Without web search set up, it
+  researches your documents only and says so.
+
+When the step budget runs out, the agent always writes its answer from what
+it has found, rather than stopping without one.
 
 ### Agent mode
 
@@ -64,9 +113,14 @@ message, so one chat can mix both.
 |---|---|
 | `search_documents` / `list_documents` | Searches or lists your documents, within the "Search in" choice |
 | `web_search` | Web search through a [SearXNG](https://docs.searxng.org/) instance (optional) |
+| `fetch_web_page` | Reads a page's article text, or a PDF, and records it as a web source |
 | `calculator`, `current_datetime` | Exact arithmetic, and the date and time in any timezone |
 | `remember`, `list_memories`, `forget` | Memory that lasts across chats, also editable in Settings |
 | Your tools | HTTP APIs and MCP servers, set up under [Integrations](#integrations) |
+
+Before its first step, the agent gets a **Shelf check**: a quick local
+search of your documents with their one-line summaries, so it knows
+whether to look there, on the web, or both. It costs no extra call.
 
 The model's tool calls show live in a **Thinking** panel and are saved with
 the answer. A per-turn limit on tool calls (default 6) keeps costs bounded.
@@ -74,6 +128,23 @@ Pick a model that supports tool calling: Settings marks them, and a banner
 warns you when the current model doesn't.
 
 ![Agent mode: the tool calls it made, the answer with numbered citations, and the Sources panel](docs/screenshots/agent.png)
+
+#### Web sources and "Add to shelf"
+
+![A Deep research answer with its web sources listed underneath, each with an Add to shelf button](docs/screenshots/web-sources.png)
+
+The web pages an answer used are listed under it, each with **Add to
+shelf**, which downloads the page and indexes it like an upload. On the
+Shelf it keeps a link back to the site.
+
+- **PDFs behind results are found**: links that are PDFs, the paper PDFs
+  that academic search engines return, the `citation_pdf_url` tag on
+  journal and arXiv pages, or the one link labeled as the PDF or full text.
+  Those results get a **PDF** tag, and the button becomes **Add PDF to
+  shelf**, which adds the paper instead of its landing page.
+- Pages already on the Shelf, or whose PDF is, show **On shelf**.
+- If a "PDF" link turns out to be a login page or a viewer, the add fails
+  with a message instead of saving the wrong page.
 
 ### Integrations
 
@@ -103,8 +174,30 @@ Under **Method → Integrations**:
 - **Page numbers** are kept for PDFs and shown on citations.
 - **Any language**: each document's language is detected, and a question in
   one language finds passages in another.
+- **Tables in PDFs stay tables**: rows of cells are kept as rows, so each
+  number stays under its column when the model reads it. **Section
+  headings** are recorded with each passage.
+- **A summary per document**: once indexed, each document gets a 2–3
+  sentence summary and up to 8 topics, shown on its tile. They let the
+  agent and "what do my documents cover?" questions see the whole Shelf,
+  not just the passages that happened to match.
 - Filter, sort and rename documents. **Group similar** clusters documents by
   content, with no categories to set up.
+
+![The Shelf filtered to three papers, each tile with its summary](docs/screenshots/shelf-summaries.png)
+
+#### The reader
+
+![The reader: a paper's summary and topics, a find box, and its text](docs/screenshots/reader.png)
+
+Click a document's icon to read it in the app, at `/shelf/<id>`:
+
+- **Text view** for every document, rebuilt from its passages, with page
+  markers for PDFs. **Find in document** highlights every match.
+- **PDF view** and **Download** for files uploaded since originals were
+  kept. Older documents open in the text view, with a note.
+- **Read in document** in the Sources panel opens the reader scrolled to
+  the cited passage, highlighted.
 
 ### The Constellation: a map of meaning
 
@@ -216,6 +309,13 @@ in Docker and the model server runs on your host, use
 `http://host.docker.internal:3500/v1`. The endpoint must support chat
 completions with streaming. Agent mode also requires tool calling.
 
+The app sizes every request to the local model's real context window. It
+asks the server (Local AI Lab's status, llama.cpp's `/props`, or
+`/v1/models`), checks again every minute, and assumes 8,192 tokens if
+nothing answers. Retrieved passages, tool results and old messages are cut
+to fit, so a request is never refused for being too long. Reasoning from
+local models comes through in both formats llama.cpp uses.
+
 For **Local AI Lab** running in Docker Desktop, keep its port published on
 `127.0.0.1:3500` and include `host.docker.internal` in the Lab container's
 `ALLOWED_HOSTS` alongside `localhost,127.0.0.1`. Recreate the Lab container
@@ -234,7 +334,7 @@ flowchart LR
     B["Browser"] <--> A["Next.js app<br/>pages, API, agent loop"]
     A <--> DB[("Postgres + pgvector<br/>documents, passages, chats, jobs")]
     W["Background worker"] <--> DB
-    A --> OR["OpenRouter<br/>LLM answers"]
+    A --> OR["OpenRouter or a local model<br/>LLM answers"]
     A -.-> CO["Cohere rerank<br/>optional"]
     A -.-> EXT["SearXNG, your APIs,<br/>MCP servers<br/>Agent mode only"]
 ```
@@ -255,9 +355,23 @@ flowchart TB
         direction LR
         O{"Scanned<br/>pages?"} -- yes --> OCR["OCR<br/>tesseract.js"] --> L["Detect language"]
         O -- no --> L
-        L --> C["Split into passages<br/>by sentence"] --> E["Embed locally<br/>multilingual-e5-small"] --> V[("pgvector")]
+        L --> C["Split into 180-word passages<br/>by sentence, tables kept whole"] --> E["Embed locally<br/>multilingual-e5-small"] --> V[("pgvector")]
+        V --> S["Summary and topics<br/>one LLM call"]
     end
     up --> bg
+```
+
+Web pages and PDFs added from an answer take the same path, starting from
+the download:
+
+```mermaid
+flowchart LR
+    R["Web result"] --> P{"PDF behind it?<br/>link, citation_pdf_url,<br/>arXiv, labeled link"}
+    P -- yes --> D["Download the PDF"]
+    P -- no --> H["Download the page<br/>keep the article text"]
+    D --> Q[("Job queue")]
+    H --> Q
+    Q --> I["Indexed like an upload"]
 ```
 
 ### Answering a question (RAG)
@@ -272,7 +386,10 @@ flowchart TB
     end
     subgraph answer["Answer"]
         direction LR
-        R["Rerank<br/>BM25 or Cohere"] --> N["Add neighboring text"] --> G["LLM writes the answer<br/>with citations"] --> CC["Check citations<br/>against sources"]
+        R["Rerank 24 candidates<br/>BM25, local model or Cohere"] --> RC{"Do they answer<br/>the question?"}
+        RC -- no --> RW["Search again<br/>reworded"] --> N
+        RC -- "yes / partly" --> N["Add neighboring text"]
+        N --> G["LLM writes the answer<br/>with citations"] --> CC["Check citations<br/>against sources"]
     end
     find --> answer
 ```
@@ -282,6 +399,8 @@ flowchart TB
   search uses each document's own language for word stemming.
 - **Neighboring text** around each passage is added, because the answer
   often sits just across a passage boundary.
+- **The retrieval check** decides from the reranking scores when they're
+  clear, for free, and asks the model once only when they're borderline.
 
 ### Agent mode
 
@@ -292,6 +411,7 @@ sequenceDiagram
     participant M as LLM
     participant T as Tools
     U->>A: Question
+    A->>A: Shelf check: local search + document summaries
     loop Until the model answers or hits the tool limit
         A->>M: Conversation + available tools
         M->>A: Tool calls
@@ -299,7 +419,18 @@ sequenceDiagram
         T->>A: Results, shown live in "Thinking"
     end
     M->>A: Final answer with citations
-    A->>U: Streamed answer + Sources panel
+    A->>U: Streamed answer + Sources panel + web sources
+```
+
+### Today's extract
+
+```mermaid
+flowchart LR
+    T["Worker, from 06:00<br/>your time zone"] --> D["Draw a document<br/>not shown in 2 weeks"]
+    D --> P["Most readable of a<br/>sample of its passages"]
+    P --> M["LLM: title,<br/>explanation, question"]
+    M --> C[("Saved for the day")]
+    C --> U["Card on the<br/>new-chat screen"]
 ```
 
 ## Cost
@@ -315,8 +446,16 @@ With the default settings, a RAG answer costs **one OpenRouter call**:
 | Answer | 1 OpenRouter call | — |
 
 Agent mode makes one OpenRouter call per round of tool use, plus the final
-answer. Compacting a long chat takes one extra call, only when its context
-is full. Calls are paced under each provider's per-minute limit, and the
+answer. Other calls:
+
+- **Compacting** a long chat: one call, only when its context is full.
+- **Retrieval check**: one short call, only when the reranking scores are
+  borderline.
+- **Deep thinking** with a model that doesn't reason: one review call.
+- **Summaries**: one call per document, once, after indexing.
+- **Today's extract**: one call a day.
+
+With a local model, none of these cost anything. Calls are paced under each provider's per-minute limit, and the
 Ledger shows exact counts.
 
 ## Security
@@ -347,6 +486,9 @@ TEST_DATABASE_URL=postgresql://... npm test   # also the database tests (needs p
 npm run eval:generate   # writes eval/questions.json from your own documents (LLM)
 npm run eval            # retrieval quality: hit@1, hit@5, MRR for each settings combination
 npm run eval -- --check # also: does the retrieval check pass answerable questions and flag the rest?
+npm run eval:answers -- --no-judge      # answers every question with the current model, saved as it goes
+npm run eval:answers -- --judge-only eval/results/answers-<label>.json   # grades them with a second model
+npm run eval:index      # compares passage sizes and embedding models, in memory
 ```
 
 Against the Docker app's data: its database is published on this computer
@@ -360,6 +502,9 @@ only, at `127.0.0.1:5433`, so prefix any of these (or `npm run dev`) with
   from passages of your documents, plus a few none of them answer; read
   the file and fix or delete vague ones. Or copy
   `eval/questions.example.json` to `eval/questions.json` and write your own.
+- **Answer eval**: answering and grading run separately, so a local model
+  can answer without using any API quota, and a stopped run resumes where
+  it left off.
 - **CI** runs migrations, typecheck, all tests (including the database ones)
   and a production build on every push and pull request.
 
