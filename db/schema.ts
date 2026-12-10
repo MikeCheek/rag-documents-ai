@@ -32,8 +32,8 @@ export const documentsTable = pgTable("documents", {
   // Only documents embedded with the current model are searched, and the
   // background worker re-embeds the rest (lib/jobs/worker.ts).
   embeddingModel: text("embedding_model"),
-  // What the vectors were embedded with besides the passage: null, 'title'
-  // or 'summary' (lib/rag/passage-context.ts).
+  // What the vectors were embedded with besides the passage: null or
+  // 'none', 'title' or 'summary' (lib/rag/passage-context.ts).
   embeddingContext: text("embedding_context"),
   // Set when the document was added from a web page ("Add to shelf").
   sourceUrl: text("source_url"),

@@ -197,6 +197,7 @@ Set these in `.env.local` (see `.env.example`):
 | `OPENROUTER_MODEL` | | Starting model. After the first run, the model is set in Settings |
 | `LOCAL_LLM_API_KEY` | if your local server requires a key | Bearer token for the local OpenAI-compatible endpoint |
 | `COHERE_API_KEY` | | Cohere reranking. Without it, free local BM25 reranking is used |
+| `PASSAGE_CONTEXT` | `off` | `title` or `summary`: embed each passage with its document's name (and summary). Measured worse with the default embedding model, so off |
 | `RERANKER_MODEL` | `Xenova/bge-reranker-base` | Model for "Local model" reranking (any ONNX cross-encoder, e.g. the smaller, English-only `Xenova/ms-marco-MiniLM-L-6-v2`) |
 | `SEARXNG_BASE_URL` | | Enables the agent's web search |
 | `APP_PASSWORD`, `APP_USERNAME` | **anywhere but your own computer** | Requires signing in (username defaults to `admin`) |

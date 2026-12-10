@@ -47,7 +47,7 @@ const RERANK_OPTIONS: { value: RerankMode; label: string; description: string }[
     value: "local",
     label: "Local model",
     description:
-      "A reranking model on this computer reads the question with each passage, so it understands paraphrase, not just shared words. No API, no key; downloads ~280 MB once and takes a second or two per question.",
+      "A reranking model on this computer reads the question with each passage, so it understands paraphrase, not just shared words. No API, no key; downloads ~280 MB once. Slow on a CPU: about 6 seconds per question here, for a few points better ranking than BM25.",
   },
   {
     value: "bm25",

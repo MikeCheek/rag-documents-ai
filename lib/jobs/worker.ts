@@ -14,6 +14,7 @@ import {
 } from "./queue";
 import { processContextualizeJob, processIngestJob, processReembedJob, processSummarizeJob } from "./processors";
 import { tidySummary } from "@/lib/rag/document-summary";
+import { passageContextMode } from "@/lib/rag/passage-context";
 
 // The background worker: one loop per server process, started from
 // instrumentation.ts when the Next.js server boots (or standalone with
@@ -129,28 +130,29 @@ export async function reconcileDocuments() {
   }
   if (queuedSummaries) console.log(`Queued ${queuedSummaries} document(s) for a summary.`);
 
-  // Contextual embeddings (lib/rag/passage-context.ts): documents embedded
-  // without a header, or with the title only though a summary now exists,
-  // are embedded again with it. Quietly: they stay searchable meanwhile.
-  const uncontextualized = await db
+  // Contextual embeddings (lib/rag/passage-context.ts): documents whose
+  // vectors were made with another PASSAGE_CONTEXT setting are embedded
+  // again to match it. Quietly: they stay searchable meanwhile.
+  const mode = passageContextMode();
+  const wanted =
+    mode === "off"
+      ? sql`coalesce(${documentsTable.embeddingContext}, 'none') <> 'none'`
+      : mode === "title"
+        ? sql`coalesce(${documentsTable.embeddingContext}, 'none') <> 'title'`
+        : sql`(coalesce(${documentsTable.embeddingContext}, 'none') = 'none'
+               or (${documentsTable.embeddingContext} = 'title' and ${documentsTable.summary} is not null))`;
+  const mismatched = await db
     .select({ id: documentsTable.id })
     .from(documentsTable)
-    .where(
-      and(
-        eq(documentsTable.status, "ready"),
-        eq(documentsTable.embeddingModel, currentEmbeddingModel()),
-        sql`(${documentsTable.embeddingContext} is null
-             or (${documentsTable.embeddingContext} = 'title' and ${documentsTable.summary} is not null))`
-      )
-    );
+    .where(and(eq(documentsTable.status, "ready"), eq(documentsTable.embeddingModel, currentEmbeddingModel()), wanted));
   let queuedContext = 0;
-  for (const { id } of uncontextualized) {
+  for (const { id } of mismatched) {
     // A document being summarized gets its context embedding after that.
-    if (active.has(id) || summarizing.has(id) || stale.some((s) => s.id === id)) continue;
+    if (active.has(id) || (mode === "summary" && summarizing.has(id)) || stale.some((s) => s.id === id)) continue;
     await enqueueJob({ type: "contextualize", documentId: id });
     queuedContext++;
   }
-  if (queuedContext) console.log(`Queued ${queuedContext} document(s) to embed again with their context.`);
+  if (queuedContext) console.log(`Queued ${queuedContext} document(s) to embed again (PASSAGE_CONTEXT=${mode}).`);
 
   // Summaries saved before tidySummary held them to 3 sentences and 8
   // topics: tidied in place, once (a tidy entry is left unchanged).

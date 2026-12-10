@@ -7,7 +7,7 @@ import { detectLanguage } from "@/lib/rag/language";
 import { ocrPdfPages, pagesNeedingOcr } from "@/lib/rag/ocr";
 import { enqueueJob, JobDeferred, saveJobProgress, touchJob, type Job } from "./queue";
 import { summarizeDocument } from "@/lib/rag/document-summary";
-import { contextHeader, withContext } from "@/lib/rag/passage-context";
+import { contextHeader, passageContextMode, withContext } from "@/lib/rag/passage-context";
 
 const EMBED_BATCH = 16;
 
@@ -130,9 +130,11 @@ export async function processIngestJob(job: Job) {
 export async function processSummarizeJob(job: Job) {
   try {
     await summarizeDocument(job.documentId);
-    // Now that the document has a summary, its passages are embedded again
-    // with it (quietly: the document stays searchable meanwhile).
-    await enqueueJob({ type: "contextualize", documentId: job.documentId });
+    // With PASSAGE_CONTEXT=summary, the passages are embedded again with the
+    // new summary (quietly: the document stays searchable meanwhile).
+    if (passageContextMode() === "summary") {
+      await enqueueJob({ type: "contextualize", documentId: job.documentId });
+    }
   } catch (err) {
     // The model being stopped, restarting or overloaded says nothing about
     // the document: try again shortly instead of giving up for a day.
@@ -229,6 +231,7 @@ export async function processContextualizeJob(job: Job) {
     .from(documentsTable)
     .where(eq(documentsTable.id, job.documentId));
   // Deleted, failed, or about to be re-embedded for a new model anyway.
+  // (Also runs with PASSAGE_CONTEXT=off, to put plain vectors back.)
   if (!doc || doc.status !== "ready" || doc.embeddingModel !== currentEmbeddingModel()) return;
 
   const chunks = await db

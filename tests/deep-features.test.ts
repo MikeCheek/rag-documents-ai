@@ -164,8 +164,14 @@ describe("passage context", async () => {
     expect(titleFromName("3D_Printing_Tips.pdf")).toBe("3D Printing Tips");
     expect(gist("A study of PPG sensors. It uses an ESP32.")).toBe("A study of PPG sensors.");
     expect(gist("x".repeat(400)).length).toBeLessThanOrEqual(301);
-    expect(contextHeader({ name: "report.pdf" })).toEqual({ header: "Document: report\n\n", kind: "title" });
-    expect(contextHeader({ name: "report.pdf", summary: "Q3 results. More." })).toEqual({
+    expect(contextHeader({ name: "report.pdf" })).toEqual({ header: "", kind: "none" }); // off by default
+    expect(contextHeader({ name: "report.pdf" }, "summary")).toEqual({ header: "Document: report\n\n", kind: "title" });
+    expect(contextHeader({ name: "report.pdf", summary: "Q3 results. More." }, "title")).toEqual({
+      header: "Document: report\n\n",
+      kind: "title",
+    });
+    expect(withContext("", [{ content: "a", section: "S" }])).toEqual(["a"]);
+    expect(contextHeader({ name: "report.pdf", summary: "Q3 results. More." }, "summary")).toEqual({
       header: "Document: report\nAbout: Q3 results.\n\n",
       kind: "summary",
     });
