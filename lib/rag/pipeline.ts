@@ -1,6 +1,12 @@
 import { getOptimizedQuery } from "./optimize-query";
 import { localOptimizeQuery } from "./local-nlp";
 import { retrieveChunks } from "./retrieve";
+
+// Passages gathered (by meaning and by keywords) before re-ranking picks
+// the best 5. With 180-word passages, 12 covered too little text: the
+// answer more often fell just outside (npm run eval: 80% in the top 5 with
+// 12, 88% with 24, the same as 350-word passages had with 12).
+const CANDIDATES = 24;
 import { rankDocuments, type RankedChunk, type RerankResultMethod } from "./rerank";
 import type { TimingCollector } from "./timing";
 import { openrouterLimiter } from "./rate-limiter";
@@ -66,7 +72,7 @@ export async function runRetrievalPipeline(
     (keywordQuery === searchQuery ? searchQuery : `${searchQuery} · keywords: ${keywordQuery}`) + scopeNote
   );
   const retrieved = await timing.time("retrieve", () =>
-    retrieveChunks(searchQuery, { limit: 12, keywordQuery, documentIds: options.documentIds })
+    retrieveChunks(searchQuery, { limit: CANDIDATES, keywordQuery, documentIds: options.documentIds })
   );
 
   onStage("reranking", `${retrieved.length} candidate chunk(s)`);
