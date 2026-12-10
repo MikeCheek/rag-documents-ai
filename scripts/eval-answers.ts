@@ -11,7 +11,8 @@
 // Answering and grading can run apart (free models allow 50 requests a
 // day without credits): --no-judge writes the answers only, and
 // --judge-only eval/results/answers-<label>.json grades the ones not yet
-// graded. Results are saved after every question.
+// graded. Results are saved after every question, and a stopped run
+// resumes where it was unless --fresh is given.
 //
 // --answer-model / --judge-model name an OpenRouter model (sends the
 // question and passages to OpenRouter). A model judging its own answers is
@@ -116,7 +117,18 @@ async function main() {
     meta = { answerModel: saved.answerModel, judgeModel: modelName(judgeSettings) };
     console.log(`Grading ${results.filter((r) => r.verdict === null).length} ungraded answer(s) from ${judgeOnly}`);
   } else {
+    // A run that stopped (model crashed, Ctrl+C) picks up where it was;
+    // --fresh starts over.
+    if (!args.includes("--fresh")) {
+      try {
+        const saved = JSON.parse(await readFile(out, "utf-8"));
+        if (saved.answerModel === meta.answerModel) results = saved.results;
+      } catch {}
+      if (results.length) console.log(`Resuming: ${results.length} answer(s) already in ${out}`);
+    }
+    const done = new Set(results.map((r) => r.question));
     for (const [i, c] of cases.entries()) {
+      if (done.has(c.question)) continue;
       process.stdout.write(`\r  answering ${i + 1}/${cases.length}`);
       const started = Date.now();
       const retrieval = await runRetrievalPipeline(c.question, [], null, settings, () => {}, new TimingCollector());
