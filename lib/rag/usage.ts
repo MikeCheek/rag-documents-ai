@@ -18,7 +18,8 @@ export async function logApiCall(
     | "agent_step"
     | "summary"
     | "retrieval_check"
-    | "review",
+    | "review"
+    | "daily_extract",
   options: { count?: number; tokensUsed?: number } = {}
 ) {
   try {

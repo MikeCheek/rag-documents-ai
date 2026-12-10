@@ -21,6 +21,7 @@ import {
 } from "./processors";
 import { DEFAULT_CHUNK_WORDS } from "@/lib/rag/chunk";
 import { tidySummary } from "@/lib/rag/document-summary";
+import { prepareIfMorning } from "@/lib/daily/extract";
 import { passageContextMode } from "@/lib/rag/passage-context";
 
 // The background worker: one loop per server process, started from
@@ -203,6 +204,8 @@ export async function reconcileDocuments() {
   if (tidied) console.log(`Tidied ${tidied} document summar${tidied === 1 ? "y" : "ies"}.`);
 }
 
+const DAILY_CHECK_MS = 10 * 60_000;
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 declare global {
@@ -215,11 +218,18 @@ export function startWorker() {
   if (globalThis.__readingRoomWorker) return;
   globalThis.__readingRoomWorker = (async () => {
     let reconciled = false;
+    let dailyCheckedAt = 0;
     for (;;) {
       try {
         if (!reconciled) {
           await reconcileDocuments();
           reconciled = true;
+        }
+        // The daily extract (lib/daily/extract.ts), from the morning on;
+        // it runs alongside the queue, not as a job.
+        if (Date.now() - dailyCheckedAt > DAILY_CHECK_MS) {
+          dailyCheckedAt = Date.now();
+          await prepareIfMorning();
         }
         const didWork = await runNextJob();
         if (!didWork) await sleep(IDLE_POLL_MS);

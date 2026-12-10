@@ -25,6 +25,7 @@ import { AgentModelWarning } from "./AgentModelWarning";
 import { MessageBubble } from "./MessageBubble";
 import { SourcesDrawer } from "./SourcesDrawer";
 import { VoiceInputButton } from "./VoiceInputButton";
+import { DailyExtractCard } from "./DailyExtract";
 import type { AddToShelfResult } from "./WebSources";
 
 /** Same page, different #fragment = same page (matches lib/web/import.ts). */
@@ -530,7 +531,17 @@ export function ChatView({
               </p>
             </div>
           ) : messages.length === 0 ? (
-            <EmptyState hasDocuments={readyDocs.length > 0} mode={mode} onPick={send} />
+            <EmptyState
+              hasDocuments={readyDocs.length > 0}
+              mode={mode}
+              onPick={send}
+              onAskExtract={(question, documentId) => {
+                // Limited to the passage's document; the question stays editable.
+                setScope(documentId && readyDocs.some((d) => d.id === documentId) ? [documentId] : []);
+                setInput(question);
+                requestAnimationFrame(() => textareaRef.current?.focus());
+              }}
+            />
           ) : (
             <div className="w-full mx-auto px-6 py-8 flex flex-col gap-6">
               {messages.map((m) => {
@@ -664,13 +675,15 @@ function EmptyState({
   hasDocuments,
   mode,
   onPick,
+  onAskExtract,
 }: {
   hasDocuments: boolean;
   mode: "rag" | "agent";
   onPick: (text: string) => void;
+  onAskExtract: (question: string, documentId: string | null) => void;
 }) {
   return (
-    <div className="h-full flex flex-col items-center justify-center px-6 text-center">
+    <div className="min-h-full flex flex-col items-center justify-center px-6 py-10 text-center">
       <div className="flex items-center justify-center h-12 w-12 rounded-full border border-brass-400/40 mb-5">
         <BookOpen size={20} className="text-brass-300" />
       </div>
@@ -697,6 +710,7 @@ function EmptyState({
           ))}
         </div>
       )}
+      {hasDocuments && <DailyExtractCard onAsk={onAskExtract} />}
     </div>
   );
 }

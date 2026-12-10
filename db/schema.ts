@@ -1,4 +1,5 @@
 import {
+  date,
   customType,
   index,
   pgTable,
@@ -305,7 +306,29 @@ export const settingsTable = pgTable("settings", {
   // available system voices are inherently per-device, not something a
   // server-side setting could meaningfully apply across browsers.
   whisperModel: text("whisper_model").notNull().default("Xenova/whisper-tiny.en"),
+  // The browser's IANA time zone (0022_daily_extracts.sql), for "today".
+  timezone: text("timezone"),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// One passage from the Shelf per day, explained by the model
+// (lib/daily/extract.ts). The passage text is a copy.
+export const dailyExtractsTable = pgTable("daily_extracts", {
+  day: date("day", { mode: "string" }).primaryKey(), // YYYY-MM-DD
+  documentId: uuid("document_id").references(() => documentsTable.id, { onDelete: "set null" }),
+  documentName: text("document_name").notNull(),
+  chunkIndex: integer("chunk_index"),
+  section: text("section"),
+  passage: text("passage").notNull(),
+  title: text("title"),
+  explanation: text("explanation"),
+  question: text("question"),
+  status: text("status").notNull().default("pending"), // pending | ready | failed
+  error: text("error"),
+  attempts: integer("attempts").notNull().default(0),
+  attemptedAt: timestamp("attempted_at"),
+  dismissedAt: timestamp("dismissed_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
 export type InsertDocument = typeof documentsTable.$inferInsert;
