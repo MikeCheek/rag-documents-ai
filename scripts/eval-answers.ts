@@ -8,6 +8,11 @@
 //   npm run eval:answers -- --answer-model google/gemma-4-31b-it:free --judge-model google/gemma-4-31b-it:free
 //   npm run eval:answers -- --limit 10 --no-cohere --label local-llama
 //
+// Answering and grading can run apart (free models allow 50 requests a
+// day without credits): --no-judge writes the answers only, and
+// --judge-only eval/results/answers-<label>.json grades the ones not yet
+// graded. Results are saved after every question.
+//
 // --answer-model / --judge-model name an OpenRouter model (sends the
 // question and passages to OpenRouter). A model judging its own answers is
 // lenient: use a stronger judge where you can. Results are saved to
@@ -92,81 +97,114 @@ async function main() {
     return row?.content ?? null;
   }
 
-  const results: (import("@/lib/eval/judge").AnswerResult & { question: string; answer: string; reason: string })[] = [];
-  for (const [i, c] of cases.entries()) {
-    process.stdout.write(`\r  ${i + 1}/${cases.length}`);
-    const started = Date.now();
-    const retrieval = await runRetrievalPipeline(c.question, [], null, settings, () => {}, new TimingCollector());
-    const checked = await checkAndCorrect({
-      query: c.question,
-      sources: retrieval.sources,
-      rerankMethod: retrieval.rerankMethod,
-      settings: answerSettings,
-      gradeMaxChars: Math.min(12_000, Math.floor((limits.windowTokens - 1_500) * 3.5 * 0.6)),
-      onStage: () => {},
-    });
-    const sources = checked.sources;
+  type Result = import("@/lib/eval/judge").AnswerResult & {
+    question: string;
+    answer: string;
+    reference: string | null;
+    reason: string;
+  };
+  await mkdir("eval/results", { recursive: true });
+  const judgeOnly = value(args, "judge-only");
+  const out = judgeOnly ?? `eval/results/answers-${label}.json`;
+  let results: Result[] = [];
+  let meta = { answerModel: modelName(answerSettings), judgeModel: modelName(judgeSettings) };
+  const save = () => writeFile(out, JSON.stringify({ ...meta, summary: judge.summarizeAnswers(results), results }, null, 2));
 
-    let answer: string;
-    let passages: string[] = [];
-    if (sources.length === 0) {
-      answer = "I couldn't find anything relevant in the uploaded documents to answer that.";
-    } else {
-      const verdictNote = checked.check ? verdictInstruction(checked.check) : null;
-      const systemPrompt = ragSystemPrompt({ verdictNote });
-      const budget =
-        limits.windowTokens - answerReserveTokens(limits.windowTokens) - estimateTokens(systemPrompt) - estimateTokens(c.question) - 64;
-      passages = fitPassages(await citablePassages(sources as any), citablePassagesWithoutNeighbors(sources as any), budget);
-      const response = await withRetry(
-        () =>
-          getLlmClient(answerSettings).chat.completions.create({
-            model: modelName(answerSettings),
-            temperature: 0.3,
-            max_tokens: answerReserveTokens(limits.windowTokens),
-            messages: [
-              { role: "system", content: systemPrompt },
-              { role: "user", content: ragUserMessage(passages.join("\n\n---\n\n"), c.question) },
-            ],
-          }),
-        "answer"
-      );
-      answer = stripThink(response.choices[0]?.message?.content ?? "");
-    }
-    const seconds = (Date.now() - started) / 1000;
-    const citationIssues = passages.length ? checkCitations(answer, passages).issues.length : 0;
+  if (judgeOnly) {
+    const saved = JSON.parse(await readFile(judgeOnly, "utf-8"));
+    results = saved.results;
+    meta = { answerModel: saved.answerModel, judgeModel: modelName(judgeSettings) };
+    console.log(`Grading ${results.filter((r) => r.verdict === null).length} ungraded answer(s) from ${judgeOnly}`);
+  } else {
+    for (const [i, c] of cases.entries()) {
+      process.stdout.write(`\r  answering ${i + 1}/${cases.length}`);
+      const started = Date.now();
+      const retrieval = await runRetrievalPipeline(c.question, [], null, settings, () => {}, new TimingCollector());
+      const checked = await checkAndCorrect({
+        query: c.question,
+        sources: retrieval.sources,
+        rerankMethod: retrieval.rerankMethod,
+        settings: answerSettings,
+        gradeMaxChars: Math.min(12_000, Math.floor((limits.windowTokens - 1_500) * 3.5 * 0.6)),
+        onStage: () => {},
+      });
+      const sources = checked.sources;
 
-    const reference = c.unanswerable ? null : await referenceFor(c);
-    let graded: { verdict: import("@/lib/eval/judge").AnswerVerdict; reason: string } | null = null;
-    if (c.unanswerable || reference) {
-      const reply = await withRetry(
-        () =>
-          getLlmClient(judgeSettings).chat.completions.create({
-            model: modelName(judgeSettings),
-            temperature: 0,
-            max_tokens: 4_000, // room for a reasoning judge to think first
-            messages: [
-              { role: "system", content: c.unanswerable ? judge.UNANSWERABLE_JUDGE_PROMPT : judge.JUDGE_PROMPT },
-              { role: "user", content: judge.judgeRequest(c.question, answer, reference) },
-            ],
-          }),
-        "judge"
-      );
-      graded = judge.parseJudge(reply.choices[0]?.message?.content ?? "");
+      let answer: string;
+      let passages: string[] = [];
+      if (sources.length === 0) {
+        answer = "I couldn't find anything relevant in the uploaded documents to answer that.";
+      } else {
+        const verdictNote = checked.check ? verdictInstruction(checked.check) : null;
+        const systemPrompt = ragSystemPrompt({ verdictNote });
+        const budget =
+          limits.windowTokens - answerReserveTokens(limits.windowTokens) - estimateTokens(systemPrompt) - estimateTokens(c.question) - 64;
+        passages = fitPassages(await citablePassages(sources as any), citablePassagesWithoutNeighbors(sources as any), budget);
+        const response = await withRetry(
+          () =>
+            getLlmClient(answerSettings).chat.completions.create({
+              model: modelName(answerSettings),
+              temperature: 0.3,
+              max_tokens: answerReserveTokens(limits.windowTokens),
+              messages: [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: ragUserMessage(passages.join("\n\n---\n\n"), c.question) },
+              ],
+            }),
+          "answer"
+        );
+        answer = stripThink(response.choices[0]?.message?.content ?? "");
+      }
+      results.push({
+        question: c.question,
+        unanswerable: !!c.unanswerable,
+        verdict: null,
+        reason: "",
+        citationIssues: passages.length ? checkCitations(answer, passages).issues.length : 0,
+        seconds: (Date.now() - started) / 1000,
+        answer,
+        reference: c.unanswerable ? null : await referenceFor(c),
+      });
+      await save();
     }
-    results.push({
-      question: c.question,
-      unanswerable: !!c.unanswerable,
-      verdict: graded?.verdict ?? null,
-      reason: graded?.reason ?? (reference || c.unanswerable ? "judge reply unreadable" : "no reference passage"),
-      citationIssues,
-      seconds,
-      answer,
-    });
+    process.stdout.write("\n");
+  }
+
+  if (!args.includes("--no-judge")) {
+    const pending = results.filter((r) => r.verdict === null && (r.unanswerable || r.reference));
+    for (const [i, r] of pending.entries()) {
+      process.stdout.write(`\r  grading ${i + 1}/${pending.length}`);
+      try {
+        const reply = await withRetry(
+          () =>
+            getLlmClient(judgeSettings).chat.completions.create({
+              model: modelName(judgeSettings),
+              temperature: 0,
+              max_tokens: 4_000, // room for a reasoning judge to think first
+              messages: [
+                { role: "system", content: r.unanswerable ? judge.UNANSWERABLE_JUDGE_PROMPT : judge.JUDGE_PROMPT },
+                { role: "user", content: judge.judgeRequest(r.question, r.answer, r.reference) },
+              ],
+            }),
+          "judge"
+        );
+        const graded = judge.parseJudge(reply.choices[0]?.message?.content ?? "");
+        r.verdict = graded?.verdict ?? null;
+        r.reason = graded?.reason ?? "judge reply unreadable";
+        await save();
+      } catch (err: any) {
+        // Out of quota: what's graded is saved, --judge-only finishes later.
+        console.error(`\n  Grading stopped: ${err?.error?.message ?? err?.message ?? err}`);
+        console.error(`  Resume with: npm run eval:answers -- --judge-only ${out}${judgeModel ? ` --judge-model ${judgeModel}` : ""}`);
+        break;
+      }
+    }
+    process.stdout.write("\n");
   }
 
   const s = judge.summarizeAnswers(results);
   const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "n/a");
-  const graded = s.answerable - results.filter((r) => !r.unanswerable && r.verdict === null).length;
+  const graded = s.correct + s.partial + s.wrong + s.declined;
   console.log(`\n\nAnswerable (${graded} graded of ${s.answerable}):`);
   console.log(`  correct  ${s.correct} (${pct(s.correct, graded)})`);
   console.log(`  partial  ${s.partial} (${pct(s.partial, graded)})`);
@@ -179,9 +217,7 @@ async function main() {
     console.log(`  - ${r.verdict}: ${r.question}${r.reason ? ` (${r.reason})` : ""}`);
   }
 
-  await mkdir("eval/results", { recursive: true });
-  const out = `eval/results/answers-${label}.json`;
-  await writeFile(out, JSON.stringify({ answerModel: modelName(answerSettings), judgeModel: modelName(judgeSettings), summary: s, results }, null, 2));
+  await save();
   console.log(`\nSaved to ${out}`);
   process.exit(0);
 }
