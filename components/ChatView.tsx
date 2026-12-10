@@ -599,7 +599,7 @@ export function ChatView({
           )}
           {awayFromBottom && messages.length > 0 && !loadingHistory && (
             // Sticky at the bottom of the scroll area, above the composer.
-            <div className="sticky bottom-4 h-0 flex justify-center pointer-events-none">
+            <div className="sticky bottom-4 h-0 flex items-start justify-center pointer-events-none">
               <button
                 type="button"
                 onClick={jumpToLatest}
