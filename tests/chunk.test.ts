@@ -58,3 +58,35 @@ describe("chunkText", () => {
     expect(chunks.map(words)).toEqual([100, 100, 50]);
   });
 });
+
+describe("section headings", async () => {
+  const { headingOf, chunkPages, chunkTextWithSections, chunkText } = await import("@/lib/rag/chunk");
+
+  it("recognizes headings and not sentences or list items", () => {
+    expect(headingOf("1 Introduction and preliminaries")).toBe("1 Introduction and preliminaries");
+    expect(headingOf("2.1 Training setup")).toBe("2.1 Training setup");
+    expect(headingOf("IV. RESULTS")).toBe("IV. RESULTS");
+    expect(headingOf("Abstract")).toBe("Abstract");
+    expect(headingOf("## Getting started")).toBe("Getting started");
+    expect(headingOf("1. A ⊆ (A].")).toBeNull();
+    expect(headingOf("2010 Mathematics Subject Classification: 20M10;06F05.")).toBeNull();
+    expect(headingOf("Santiniketan, Bolpur - 731235, West Bengal, India")).toBeNull();
+    expect(headingOf("2 Students in each of the groups were asked to rate the")).toBeNull();
+    expect(headingOf("this paper we characterize left(right) ideals")).toBeNull();
+  });
+
+  it("tags chunks with their section, across pages, without changing the text", () => {
+    const filler = (word: string, n: number) => Array.from({ length: n }, () => `${word} words here.`).join(" ");
+    const pages = [`Abstract\n${filler("a", 14)}\n1 Introduction\n${filler("b", 30)}`, `${filler("c", 30)}\n2 Methods\n${filler("d", 30)}`];
+    const chunks = chunkPages(pages, { chunkSize: 60, overlap: 0 });
+    // A chunk is filed under the section most of its words are in.
+    expect(chunks[0].section).toBe("Abstract");
+    expect(chunks.some((c) => c.section === "1 Introduction")).toBe(true);
+    expect(chunks.some((c) => c.section === "2 Methods")).toBe(true);
+    // Page 2 starts under the heading from page 1.
+    expect(chunks.find((c) => c.pageStart === 2 && c.content.startsWith("c"))?.section).toBe("1 Introduction");
+    const text = "Intro text here.\n# Setup\nInstall it. Then run it.";
+    expect(chunkTextWithSections(text).map((c) => c.content)).toEqual(chunkText(text));
+    expect(chunkTextWithSections(text)[0].section).toBe("Setup");
+  });
+});

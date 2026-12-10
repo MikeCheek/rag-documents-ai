@@ -9,13 +9,14 @@
 //   npm run eval:generate                       # 40 questions + 8 unanswerable
 //   npm run eval:generate -- --count 60 --unanswerable 10 --seed 7
 //   npm run eval:generate -- --force            # replace an existing file
+//   npm run eval:generate -- --redo-unanswerable  # keep its answerable questions, rewrite the rest
 //
 // Uses the model from your settings (local or OpenRouter): one call per
 // question, plus one for the unanswerable ones. Read the file afterwards:
 // a generated question can be vague or answered by several passages, and
 // is worth deleting or fixing.
 
-import { access, mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { config } from "dotenv";
 
 config({ path: ".env.local" });
@@ -34,7 +35,8 @@ async function main() {
   const seed = option(args, "seed", 1);
   const file = args.find((a, i) => !a.startsWith("--") && !args[i - 1]?.startsWith("--")) ?? "eval/questions.json";
 
-  if (!args.includes("--force")) {
+  const redoUnanswerable = args.includes("--redo-unanswerable");
+  if (!args.includes("--force") && !redoUnanswerable) {
     const exists = await access(file).then(() => true, () => false);
     if (exists) {
       console.error(`${file} already exists. Pass --force to replace it, or give another path.`);
@@ -74,11 +76,18 @@ async function main() {
     .where(eq(documentsTable.status, "ready"))
     .orderBy(asc(documentsTable.name), asc(chunksTable.chunkIndex));
 
-  // A few spares, since some replies are unusable.
-  const passages = gen.pickPassages(rows, Math.ceil(count * 1.3), seed);
-  console.log(`Writing up to ${count} questions from ${passages.length} passages with ${model}…`);
-
   const cases: import("@/lib/eval/score").EvalCase[] = [];
+  if (redoUnanswerable) {
+    const { validateCases } = await import("@/lib/eval/score");
+    const existing = validateCases(JSON.parse(await readFile(file, "utf-8")));
+    cases.push(...existing.filter((c) => !c.unanswerable));
+    console.log(`Keeping ${cases.length} answerable question(s) from ${file}.`);
+  }
+
+  // A few spares, since some replies are unusable.
+  const passages = redoUnanswerable ? [] : gen.pickPassages(rows, Math.ceil(count * 1.3), seed);
+  if (!redoUnanswerable) console.log(`Writing up to ${count} questions from ${passages.length} passages with ${model}…`);
+
   let skipped = 0;
   for (const passage of passages) {
     if (cases.length >= count) break;
@@ -94,7 +103,7 @@ async function main() {
       console.error(`\n  ${passage.documentName}: ${err instanceof Error ? err.message : err}`);
     }
   }
-  console.log(`\n  ${cases.length} written, ${skipped} skipped (unusable reply).`);
+  if (!redoUnanswerable) console.log(`\n  ${cases.length} written, ${skipped} skipped (unusable reply).`);
 
   if (unanswerableCount > 0) {
     const docs = await db

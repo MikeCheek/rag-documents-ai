@@ -88,7 +88,9 @@ export function parseQuestionReply(reply: string, passage: CandidatePassage): Ev
   }
 }
 
-export const UNANSWERABLE_PROMPT = `You write test questions for a document search engine. Below is a catalogue of the documents it holds. Write questions that sound like they belong to the same subjects but that NONE of these documents could answer: a neighbouring topic, a detail these documents wouldn't contain, or a later event.
+export const UNANSWERABLE_PROMPT = `You write test questions for a document search engine. Below is a catalogue of the documents it holds. Write questions that a user of this library might plausibly ask, but that NONE of these documents can answer.
+
+Each question must ask for a specific fact the catalogue gives no sign of: a named product, person, price, date or figure from outside these documents (for example a later version, a competitor, a regulation, a city's statistics). Avoid questions about any subject a document's summary mentions, even loosely: a document about diffusion models CAN answer "how do diffusion models compare with GANs?", so that question is not allowed.
 
 Reply with a JSON array of strings only, one question per item.`;
 

@@ -1,6 +1,6 @@
 import { asc, eq } from "drizzle-orm";
 import { getDb, chunksTable, documentsTable } from "@/db";
-import { chunkPages, chunkText, type PagedChunk } from "@/lib/rag/chunk";
+import { chunkPages, chunkTextWithSections, type PagedChunk } from "@/lib/rag/chunk";
 import { currentEmbeddingModel, generateEmbeddings } from "@/lib/rag/embeddings";
 import { computeCentroid } from "@/lib/rag/clustering";
 import { detectLanguage } from "@/lib/rag/language";
@@ -71,7 +71,7 @@ export async function processIngestJob(job: Job) {
 
   const chunks: PagedChunk[] = pages
     ? chunkPages(pages)
-    : chunkText(text).map((content) => ({ content, pageStart: null, pageEnd: null }));
+    : chunkTextWithSections(text);
   if (chunks.length === 0) throw new Error("Text extraction produced no chunks.");
 
   const language = detectLanguage(sampleForLanguage(chunks.map((c) => c.content)));
@@ -81,11 +81,7 @@ export async function processIngestJob(job: Job) {
     .from(documentsTable)
     .where(eq(documentsTable.id, job.documentId));
   const context = contextHeader(doc ?? { name: "" });
-  const embeddings = await embedWithProgress(
-    job,
-    "embedding",
-    withContext(context.header, chunks.map((c) => c.content))
-  );
+  const embeddings = await embedWithProgress(job, "embedding", withContext(context.header, chunks));
 
   await db.transaction(async (tx) => {
     await tx.delete(chunksTable).where(eq(chunksTable.documentId, job.documentId));
@@ -97,6 +93,7 @@ export async function processIngestJob(job: Job) {
           content: chunk.content,
           pageStart: chunk.pageStart,
           pageEnd: chunk.pageEnd,
+          section: chunk.section ?? null,
           tsConfig: language,
           embedding: embeddings[i + j],
         }))
@@ -175,7 +172,7 @@ export function isModelUnavailable(err: unknown): boolean {
 export async function processReembedJob(job: Job) {
   const db = getDb();
   const chunks = await db
-    .select({ id: chunksTable.id, content: chunksTable.content })
+    .select({ id: chunksTable.id, content: chunksTable.content, section: chunksTable.section })
     .from(chunksTable)
     .where(eq(chunksTable.documentId, job.documentId))
     .orderBy(asc(chunksTable.chunkIndex));
@@ -186,11 +183,7 @@ export async function processReembedJob(job: Job) {
     .from(documentsTable)
     .where(eq(documentsTable.id, job.documentId));
   const context = contextHeader(doc ?? { name: "" });
-  const embeddings = await embedWithProgress(
-    job,
-    "reembedding",
-    withContext(context.header, chunks.map((c) => c.content))
-  );
+  const embeddings = await embedWithProgress(job, "reembedding", withContext(context.header, chunks));
 
   await db.transaction(async (tx) => {
     for (let i = 0; i < chunks.length; i++) {
@@ -239,12 +232,12 @@ export async function processContextualizeJob(job: Job) {
   if (!doc || doc.status !== "ready" || doc.embeddingModel !== currentEmbeddingModel()) return;
 
   const chunks = await db
-    .select({ id: chunksTable.id, content: chunksTable.content })
+    .select({ id: chunksTable.id, content: chunksTable.content, section: chunksTable.section })
     .from(chunksTable)
     .where(eq(chunksTable.documentId, job.documentId))
     .orderBy(asc(chunksTable.chunkIndex));
   const context = contextHeader(doc);
-  const texts = withContext(context.header, chunks.map((c) => c.content));
+  const texts = withContext(context.header, chunks);
   const embeddings: number[][] = [];
   for (let i = 0; i < texts.length; i += EMBED_BATCH) {
     embeddings.push(...(await generateEmbeddings(texts.slice(i, i + EMBED_BATCH), "passage")));

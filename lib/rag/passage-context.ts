@@ -38,7 +38,11 @@ export function contextHeader(doc: { name: string; summary?: string | null }): {
   return { header: `Document: ${title}\n\n`, kind: "title" };
 }
 
-/** The texts to embed for a document's passages. */
-export function withContext(header: string, passages: string[]): string[] {
-  return passages.map((p) => header + p);
+/**
+ * The texts to embed for a document's passages: the document header, then
+ * the passage's section heading when known, then the passage.
+ */
+export function withContext(header: string, passages: { content: string; section?: string | null }[]): string[] {
+  const base = header.replace(/\n+$/, "");
+  return passages.map((p) => `${base}${p.section ? `\nSection: ${p.section}` : ""}\n\n${p.content}`);
 }

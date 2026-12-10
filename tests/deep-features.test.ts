@@ -169,6 +169,9 @@ describe("passage context", async () => {
       header: "Document: report\nAbout: Q3 results.\n\n",
       kind: "summary",
     });
-    expect(withContext("H\n\n", ["a", "b"])).toEqual(["H\n\na", "H\n\nb"]);
+    expect(withContext("H\n\n", [{ content: "a" }, { content: "b", section: "2 Results" }])).toEqual([
+      "H\n\na",
+      "H\nSection: 2 Results\n\nb",
+    ]);
   });
 });

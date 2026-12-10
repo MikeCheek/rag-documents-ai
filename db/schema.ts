@@ -105,6 +105,9 @@ export const chunksTable = pgTable(
     // null for formats without pages.
     pageStart: integer("page_start"),
     pageEnd: integer("page_end"),
+    // Section heading the passage falls under, when the text had
+    // recognizable headings (lib/rag/chunk.ts); null for older documents.
+    section: text("section"),
     // Text-search config (regconfig) for the chunk's language; drives the
     // generated content_tsv column, which isn't mapped here.
     tsConfig: text("ts_config").notNull().default("english"),
