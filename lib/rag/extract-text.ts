@@ -31,12 +31,16 @@ export async function extractText(
     // unpdf is a serverless build of current pdf.js. (pdf-parse, used
     // before, bundles pdf.js 1.10 from 2017, which fails to open even
     // ordinary PDFs with "bad XRef entry".)
-    const { getDocumentProxy, extractText: extractPdfText } = await import("unpdf");
+    const { getDocumentProxy, extractTextItems } = await import("unpdf");
+    const { pageTextWithTables } = await import("./pdf-tables");
     // Copied into a fresh array: pdf.js takes ownership of (and detaches)
     // the buffer it's given.
     const pdf = await getDocumentProxy(new Uint8Array(buffer));
     try {
-      const { text: rawPages } = await extractPdfText(pdf, { mergePages: false });
+      // The same text unpdf's extractText gives, except that tables come
+      // out as "| a | b |" rows (lib/rag/pdf-tables.ts).
+      const { items } = await extractTextItems(pdf);
+      const rawPages = items.map((pageItems) => pageTextWithTables(pageItems));
       const pages = rawPages.map((p) => sanitizeExtractedText(dehyphenate(p)));
       // Pages without a text layer (scans) come back empty here; the
       // ingestion job OCRs them (lib/rag/ocr.ts).

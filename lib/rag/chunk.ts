@@ -55,7 +55,13 @@ export type PagedChunk = {
   pageEnd: number | null;
 };
 
-type Unit = { text: string; words: number; page: number | null; section: string | null };
+type Unit = { text: string; words: number; page: number | null; section: string | null; table?: boolean };
+
+/** A table row as PDF extraction writes it: "| a | b | c |" (lib/rag/pdf-tables.ts). */
+function isTableRow(line: string): boolean {
+  const t = line.trim();
+  return t.length > 2 && t.startsWith("| ") && t.endsWith(" |");
+}
 
 const SECTION_WORDS =
   /^(abstract|introduction|background|related work|preliminaries|methods?|methodology|materials and methods|approach|experiments?|evaluation|results?|discussion|conclusions?|future work|limitations|summary|references|bibliography|acknowledge?ments?|appendix(?: [a-z0-9]+)?|sommario|introduzione|metodi|risultati|discussione|conclusioni|bibliografia)$/i;
@@ -68,6 +74,7 @@ const SECTION_WORDS =
  * Numbered list items and sentences end with punctuation and don't count.
  */
 export function headingOf(line: string): string | null {
+  if (isTableRow(line)) return null;
   const markdown = line.match(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/);
   if (markdown) return markdown[1].trim().slice(0, 90) || null;
   const text = line.replace(/\s+/g, " ").trim();
@@ -109,6 +116,14 @@ function toUnits(
     block = [];
   };
   for (const line of text.split("\n")) {
+    // A table row stays one unit, never split into "sentences" or merged
+    // with the next row: its cells only make sense together.
+    if (isTableRow(line)) {
+      flush();
+      const row = line.trim();
+      units.push({ text: row, words: wordCount(row), page, section: state.section, table: true });
+      continue;
+    }
     const heading = headingOf(line);
     if (heading) {
       flush();
@@ -139,7 +154,9 @@ function packUnits(units: Unit[], chunkSize: number, overlap: number): PagedChun
   const emit = () => {
     const pages = current.map((u) => u.page).filter((p): p is number => p !== null);
     chunks.push({
-      content: current.map((u) => u.text).join(" "),
+      // Consecutive table rows keep their line breaks; everything else is
+      // joined with a space, as before.
+      content: current.map((u, i) => (i > 0 && u.table && current[i - 1].table ? "\n" : i > 0 ? " " : "") + u.text).join(""),
       section: sectionOf(current),
       pageStart: pages.length ? Math.min(...pages) : null,
       pageEnd: pages.length ? Math.max(...pages) : null,
