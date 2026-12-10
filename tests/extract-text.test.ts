@@ -50,6 +50,6 @@ describe("chunkPages", () => {
 
   it("skips empty pages without breaking numbering", () => {
     const chunks = chunkPages(["", "Only on page two."], { chunkSize: 100, overlap: 0 });
-    expect(chunks).toEqual([{ content: "Only on page two.", pageStart: 2, pageEnd: 2 }]);
+    expect(chunks).toEqual([{ content: "Only on page two.", section: null, pageStart: 2, pageEnd: 2 }]);
   });
 });
