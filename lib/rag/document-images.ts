@@ -224,8 +224,9 @@ export async function searchDocumentImages(
       similarity: Math.round((1 - r.distance) * 1000) / 1000,
       markdown: imageMarkdown(r.documentId, r.id, r.name, r.page),
     }))
-    // e5 similarities sit high; under this, the image is about something else.
-    .filter((r) => r.similarity >= 0.75);
+    // e5 similarities sit high: unrelated queries scored 0.78-0.79 against a
+    // described photo, related ones 0.85-0.88.
+    .filter((r) => r.similarity >= 0.82);
 }
 
 /** Markdown that shows a document image in an answer. */

@@ -114,9 +114,22 @@ options are worse:
 - **Swapping models** on the GPU for each image costs one to two minutes
   of loading each way, more than the CPU takes.
 
-So it isn't worth it for questions with an image. It could make sense for
-Shelf images you'd rather not send out, since those are described in the
-background and the wait matters less. The app doesn't offer that yet.
+So it isn't worth it as the first choice for questions with an image. The
+app uses it in two places where the wait matters less:
+
+- **As the fallback** when the cloud vision model is past its daily limit
+  or all busy (see [Chat](02-chat.md#when-the-cloud-limit-is-reached)).
+- **For pictures inside documents**, described while the app is idle (see
+  [The Shelf](04-shelf-and-reader.md#images-inside-documents)). In the app,
+  a figure took about 2 minutes, model start-up included.
+
+Local AI Lab runs it as a separate engine on the CPU, at `/vision/v1`,
+next to the language model on the GPU. It starts on the first image,
+which adds about a minute, and stops after 10 minutes without images,
+giving the memory back. The model and its settings are set in the Lab
+with `VISION_MODEL`, `VISION_CTX_SIZE` and `VISION_THREADS`. The app finds
+it through the Lab's status page, or at `LOCAL_VISION_URL` for another
+OpenAI-compatible vision server.
 
 ### When the model freezes
 

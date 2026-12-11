@@ -73,10 +73,28 @@ so any model can use it, local ones included.
 - **Privacy**: the image is sent to OpenRouter and the vision model's
   provider, even when answers are local. Free models may keep what they're
   sent, so don't attach anything sensitive.
-- It needs an OpenRouter key, even when answers come from a local model,
-  and costs one extra call. Which model describes images is set under
-  **Method → General → Images**; when the free ones are busy, the next free
-  vision model is tried, and if all are busy the chat says so.
+- It costs one extra OpenRouter call. Which model describes images is set
+  under **Method → General → Images**; when the free ones are busy, the
+  next free vision model is tried.
+
+### When the cloud limit is reached
+
+The cloud vision model is always tried first. It can't be used when:
+
+- OpenRouter's daily allowance is used up (the **OpenRouter calls / day**
+  cap in Method, 50 by default for free models). It resets at midnight
+  UTC, 01:00 in Italy in winter;
+- every free vision model is busy. The app then waits 10 minutes before
+  trying the cloud again.
+
+Until then, if Local AI Lab is set up as the local model, its vision model
+(Qwen3-VL 4B, on the CPU) reads the image instead. Attaching an image says
+so above the prompt box, with the reset time: "The cloud image limit for
+today is reached until 01:00. Until then the slow local model reads
+images: expect about 3 minutes." The progress line repeats it while the
+local model works. The image then stays on your PC.
+
+Without a Lab, the chat says the image can't be read until the reset.
 
 ## Citations and the Sources panel
 

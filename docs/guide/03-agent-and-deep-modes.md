@@ -13,6 +13,7 @@ results, and call more tools before it writes the answer. Switch to it with
 | `web_search` | Searches the web through SearXNG. Takes a query, a number of results (1–10, default 5), and a category: `general`, or `science` for research papers (arXiv, Semantic Scholar, PubMed…), whose results come with authors, date and often a PDF. Only offered when a SearXNG address is set. |
 | `fetch_web_page` | Reads one public web page or online PDF and returns its title, site, author, date and article text (12,000 characters by default, at most 30,000). Every page read is recorded as a web source of the answer. |
 | `calculator` | Exact arithmetic, such as `(12 + 8) * 3 / 2`. |
+| `find_images` | Finds figures, charts and photos inside your documents by what they show, and puts them in the answer. Only pictures already described in the background are found (see [The Shelf](04-shelf-and-reader.md#images-inside-documents)). |
 | `run_python` | Runs Python code in a locked-down sandbox and returns its output and any plots. See [Running code](#running-code). Only offered when the sandbox is running. |
 | `current_datetime` | The current date and time in any time zone. |
 | `remember`, `list_memories`, `forget` | Memory that lasts across chats (see below). |

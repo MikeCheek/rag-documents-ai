@@ -45,7 +45,12 @@ server, such as llama.cpp, LM Studio or Local AI Lab).
 - **Images in questions**: attach or paste a picture. A vision model
   describes it with your question in mind (text word for word, chart
   values, labels), and the answer works from that, with any model,
-  local ones included.
+  local ones included. The cloud model is tried first; past its daily
+  limit, the slower local one in Local AI Lab takes over, and the prompt
+  box says so with the reset time.
+- **Pictures from your documents in answers**: figures and photos inside
+  PDFs and Word files are described by the local vision model while the
+  app is idle, and the agent's `find_images` tool shows them in answers.
 - **Comparison questions** ("X vs Y", "difference between X and Y") are
   searched one side at a time, so both sides reach the answer.
 - **Citation check**: claims and figures that don't appear in the cited
@@ -406,6 +411,7 @@ Set these in `.env.local` (see `.env.example`):
 | `APP_PASSWORD`, `APP_USERNAME` | **anywhere but your own computer** | Requires signing in (username defaults to `admin`) |
 | `APP_SESSION_SECRET` | | Keeps sessions valid across password changes |
 | `EMBEDDING_MODEL` | | Default `Xenova/multilingual-e5-small`. Changing it re-embeds every document |
+| `LOCAL_VISION_URL` | | An OpenAI-compatible vision server for images when the cloud is limited, and for pictures inside documents. Not needed with Local AI Lab, whose `/vision/v1` is found by itself |
 | `OCR_LANGUAGES` | | Default `eng+ita`. For more, install `@tesseract.js-data/<code>` |
 | `MAX_UPLOAD_MB` | | Per-file limit, default 25 |
 | `DISABLE_BACKGROUND_WORKER` | | Set to `1` and run `npm run worker` separately, e.g. on serverless hosting |
@@ -567,7 +573,8 @@ answer. Other calls:
 - **Today's extract**: one call a day.
 - **Follow-up questions**: one short call per answer (can be turned off).
 - **Images**: one vision call per image, on OpenRouter even with a local
-  model.
+  model, until the daily limit; then the local vision model, if there is
+  one. Pictures inside documents only ever use the local one.
 
 With a local model, none of these cost anything. Calls are paced under each provider's per-minute limit, and the
 Ledger shows exact counts.

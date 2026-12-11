@@ -79,10 +79,47 @@ cited like any document:
    PDFs). On photos, OCR that finds only a few stray characters is dropped.
 3. The two are split into passages and embedded as usual.
 
-The reader shows the image above that text. Describing needs an OpenRouter
-key; without one, only images with text in them can be added, from OCR.
-When the free vision models are all busy, the image waits and is tried
-again every 30 seconds instead of failing.
+The reader shows the image above that text. Describing uses the cloud
+vision model first and, past its daily limit or when every free model is
+busy, Local AI Lab's slower vision model (see
+[Chat](02-chat.md#when-the-cloud-limit-is-reached)). With neither, only
+images with text in them can be added, from OCR. When neither is free
+right now, the image waits and is tried again every 30 seconds instead of
+failing.
+
+### Images inside documents
+
+Figures, charts, photos and diagrams inside PDFs and Word files are also
+made findable, so the agent can show them in an answer:
+
+1. **Pulled out:** each document's original file is scanned for pictures.
+   Icons, rules and small decorations are skipped, the same picture
+   repeated on every page is kept once, and at most 40 are kept per
+   document. Pages are scaled to 1,600 pixels on the longest side.
+2. **Described when the app is idle:** after 10 minutes without anyone
+   using the app, and with no indexing or summaries waiting, Local AI
+   Lab's vision model describes them one at a time, about 2 minutes each
+   on the CPU. Using the app again stops the one in progress; it's redone
+   later. Logos and decorations it recognizes are left out.
+3. **Found by meaning:** each description is embedded, and the agent's
+   `find_images` tool searches them (see
+   [Agent](03-agent-and-deep-modes.md)).
+
+The background-work panel in the top bar shows how many are waiting.
+
+This uses only the local model, never the cloud one: it's unattended work,
+and the cloud's daily allowance is kept for your questions. So nothing
+leaves your PC, and it needs Local AI Lab.
+
+Limits:
+
+- **Only documents whose original file was kept:** those uploaded since
+  the reader was added. Older ones would need uploading again.
+- **Only pictures stored as images.** Charts and diagrams drawn as vector
+  graphics, as many papers do, aren't pictures in the file, so they're not
+  found. Their captions and the text around them are searched as usual.
+- **Small text can be misread** by the local model, as in the measurement
+  in [Local models](08-local-models.md#images-with-a-local-model).
 
 ## Finding and organizing documents
 
