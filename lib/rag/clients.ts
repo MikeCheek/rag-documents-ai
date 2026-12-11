@@ -26,7 +26,7 @@ export function getLocalLlmClient(config: NonNullable<AppSettings["localLlm"]>) 
 // endpoint so any OpenRouter model (including free ones, e.g.
 // "openrouter/free") can be used as the main LLM.
 let _openrouter: OpenAI | null = null;
-function getOpenRouter() {
+export function getOpenRouter() {
   if (_openrouter) return _openrouter;
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {

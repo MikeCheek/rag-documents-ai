@@ -184,6 +184,7 @@ export const chatMessagesTable = pgTable(
     webSources: jsonb("web_sources"), // WebSource[] | null — web pages found/read in agent mode
     retrievalCheck: jsonb("retrieval_check"), // RetrievalCheck | null — RAG mode, lib/rag/sufficiency.ts
     followUps: jsonb("follow_ups").$type<string[]>(), // suggested next questions, lib/rag/follow-ups.ts
+    attachment: jsonb("attachment").$type<{ name: string; description: string }>(), // an image attached to a question
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => ({
@@ -314,6 +315,7 @@ export const settingsTable = pgTable("settings", {
   timezone: text("timezone"),
   // Suggested follow-up questions under answers (lib/rag/follow-ups.ts).
   followUps: boolean("follow_ups").notNull().default(true),
+  visionModel: text("vision_model").notNull().default("meta/muse-ember-1.1:free"),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 

@@ -43,6 +43,19 @@ How the 24 candidate passages are narrowed to the best 5. Default
 
 The details are in [How search works](05-how-search-works.md).
 
+### Follow-up questions
+
+**On** (default) or **Off**: three suggested next questions under the
+latest answer, from one short extra model call per answer.
+
+### Images
+
+The OpenRouter model that describes images, for Shelf uploads and images
+attached to a question (default `meta/muse-ember-1.1:free`). It's used even
+when answers come from a local model, since local models here can't read
+images. With a free model, the other free vision models are tried in turn
+when it's busy. Needs `OPENROUTER_API_KEY`.
+
 ## Agent
 
 - **Tool limit per message**: 1 to 20, default 6. Every tool round is a
@@ -142,3 +155,4 @@ Set in `.env.local`, next to the app. Restart the app after changing them.
 | `DISABLE_BACKGROUND_WORKER` | | `1` to run the worker separately (`npm run worker`) |
 | `ALLOW_MCP_STDIO` | | `1` to allow MCP servers that run local commands |
 | `APP_GUIDE_ON_SHELF` | on | `0` to stop loading these guides onto the Shelf |
+| `SANDBOX_URL` | `http://sandbox:8000` in Docker | The Python sandbox for the agent's `run_python` tool; unset, the tool isn't offered |

@@ -118,6 +118,14 @@ export async function PATCH(req: NextRequest) {
       patch.followUps = body.followUps;
     }
 
+    if (body?.visionModel !== undefined) {
+      const model = typeof body.visionModel === "string" ? body.visionModel.trim() : "";
+      if (!model || model.length > 200 || /\s/.test(model)) {
+        return NextResponse.json({ error: "visionModel must be an OpenRouter model id" }, { status: 400 });
+      }
+      patch.visionModel = model;
+    }
+
     if (Object.keys(patch).length === 0) {
       return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
     }

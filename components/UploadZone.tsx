@@ -98,11 +98,11 @@ export function UploadZone({
         <p className="text-sm text-paper-300">
           <span className="text-brass-300">Choose files</span> or drop them here
         </p>
-        <p className="text-xs text-paper-400">PDF, DOCX, TXT, MD, CSV</p>
+        <p className="text-xs text-paper-400">PDF, DOCX, TXT, MD, CSV, images</p>
         <input
           type="file"
           multiple
-          accept=".pdf,.docx,.txt,.md,.markdown,.csv"
+          accept=".pdf,.docx,.txt,.md,.markdown,.csv,.png,.jpg,.jpeg,.webp"
           className="hidden"
           onChange={(e) => {
             if (e.target.files) upload(e.target.files);

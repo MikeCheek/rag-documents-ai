@@ -351,6 +351,14 @@ export default function DocumentReaderPage({ params }: { params: { id: string } 
       ) : (
         <div className="flex-1 overflow-y-auto">
           <div ref={textRef} className="max-w-[760px] mx-auto px-4 sm:px-6 py-6 sm:py-8">
+            {original?.mimeType.startsWith("image/") && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={`/api/documents/${document_.id}/file`}
+                alt={document_.name}
+                className="mb-6 w-full max-h-[70vh] object-contain rounded-lg border border-ink-600 bg-ink-800"
+              />
+            )}
             {!original && !document_.sourceUrl && segments.length > 0 && (
               <p className="mb-6 flex items-start gap-2 rounded-lg border border-ink-600 bg-ink-800/60 px-3 py-2 text-xs text-paper-400 leading-relaxed">
                 <Info size={13} className="mt-0.5 shrink-0" />

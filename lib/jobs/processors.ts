@@ -1,3 +1,5 @@
+import { describeImage, imageDocumentText, ocrImage, visionAvailable } from "@/lib/rag/vision";
+import { getSettings } from "@/lib/rag/settings";
 import { asc, eq } from "drizzle-orm";
 import { getDb, chunksTable, documentsTable } from "@/db";
 import { chunkPages, chunkTextWithSections, DEFAULT_CHUNK_WORDS, type PagedChunk } from "@/lib/rag/chunk";
@@ -12,7 +14,7 @@ import { carryUsage, loadSourceText, prepareForIndexing, TEXT_VERSION } from "@/
 
 const EMBED_BATCH = 16;
 
-type Stage = "queued" | "ocr" | "embedding" | "reembedding";
+type Stage = "queued" | "ocr" | "describing" | "embedding" | "reembedding";
 
 async function setProgress(job: Job, stage: Stage, done: number, total: number) {
   const db = getDb();
@@ -44,10 +46,62 @@ function sampleForLanguage(parts: string[]): string {
  * detects the language, chunks, embeds, and stores everything. Safe to
  * re-run after a failure: existing chunks are replaced, not duplicated.
  */
+/** An image's searchable text: the vision model's description, and any text OCR finds in it. */
+async function readImage(job: Job, mimeType: string, image: Buffer): Promise<string> {
+  await setProgress(job, "describing", 0, 0);
+  const [doc] = await getDb()
+    .select({ name: documentsTable.name })
+    .from(documentsTable)
+    .where(eq(documentsTable.id, job.documentId));
+  const fileName = doc?.name ?? "image";
+
+  let description: string | null = null;
+  let visionError: string | null = null;
+  if (visionAvailable()) {
+    try {
+      description = await describeImage(image, mimeType, { kind: "shelf", fileName }, await getSettings());
+    } catch (err: any) {
+      const status = Number(err?.status);
+      // Free vision models are often all busy at once for a few minutes:
+      // wait for one instead of using up the job's attempts.
+      if (status === 429 || status >= 500) {
+        throw new JobDeferred(`Waiting for a vision model to be free: ${err?.message ?? err}`);
+      }
+      visionError = err?.message ?? String(err);
+      console.error(`Couldn't describe ${fileName}:`, err);
+    }
+  }
+  let ocrText = "";
+  try {
+    ocrText = await ocrImage(image);
+  } catch (err) {
+    console.error(`OCR failed on ${fileName}:`, err);
+  }
+
+  const text = imageDocumentText(description, ocrText);
+  if (!text) {
+    throw new Error(
+      !visionAvailable()
+        ? "No text found in this image, and describing images needs an OpenRouter key (OPENROUTER_API_KEY)."
+        : `No text found in this image, and the vision model couldn't describe it${visionError ? `: ${visionError}` : "."}`
+    );
+  }
+  // A failed description is worth retrying (rate limits, a busy free model)
+  // rather than settling for a few words of OCR.
+  if (!description && visionError) throw new Error(`The vision model couldn't describe this image: ${visionError}`);
+  return text;
+}
+
 export async function processIngestJob(job: Job) {
   if (!job.payload) throw new Error("This upload's extracted text is no longer available; upload it again.");
   let pages = job.payload.pages ? [...job.payload.pages] : null;
   let text = job.payload.text ?? "";
+
+  if (job.payload.image && job.file && !text) {
+    text = await readImage(job, job.payload.image.mimeType, job.file);
+    // Kept, so a retry after a failed embedding doesn't call the vision model again.
+    await saveJobProgress(job.id, { pages: null, text });
+  }
 
   if (pages && job.file) {
     const toOcr = pagesNeedingOcr(pages);

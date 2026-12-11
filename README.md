@@ -40,6 +40,14 @@ server, such as llama.cpp, LM Studio or Local AI Lab).
 - **Rich answers**: tables, charts (bar, line, headline numbers), Mermaid
   diagrams, callouts, highlighted code, and math/chemistry notation (KaTeX).
 - **Search in**: limit a question to some of your documents.
+- **Follow-up questions**: three suggested next questions under the latest
+  answer, one click to ask.
+- **Images in questions**: attach or paste a picture. A vision model
+  describes it with your question in mind (text word for word, chart
+  values, labels), and the answer works from that, with any model,
+  local ones included.
+- **Comparison questions** ("X vs Y", "difference between X and Y") are
+  searched one side at a time, so both sides reach the answer.
 - **Citation check**: claims and figures that don't appear in the cited
   passages are flagged under the answer, to double-check.
 - **Every chat has its own URL** (`/chat/<id>`). Chats can be pinned,
@@ -81,6 +89,9 @@ document. The ✕ hides it until tomorrow.
   last two weeks waits while others remain.
 - It skips passages that don't read well on their own: references,
   tables, formulas, glossaries and text the PDF mangled.
+- **Review cards**: each extract also gets a recall question that comes
+  back the next day, then after 3, 7, 16, 35 and 90 days while you
+  remember it (spaced repetition), so the passages stick.
 
 ### Deep thinking and Deep research
 
@@ -121,6 +132,7 @@ message, so one chat can mix both.
 | `web_search` | Web search through a [SearXNG](https://docs.searxng.org/) instance (optional) |
 | `fetch_web_page` | Reads a page's article text, or a PDF, and records it as a web source |
 | `calculator`, `current_datetime` | Exact arithmetic, and the date and time in any timezone |
+| `run_python` | Runs Python (numpy, pandas, matplotlib, scipy) in a locked-down sandbox container with no internet: analyzes CSVs from your Shelf, checks math, and returns plots under the answer |
 | `remember`, `list_memories`, `forget` | Memory that lasts across chats, also editable in Settings |
 | Your tools | HTTP APIs and MCP servers, set up under [Integrations](#integrations) |
 
@@ -177,6 +189,9 @@ Under **Method → Integrations**:
   documents get a Retry button.
 - **Scanned PDFs are OCR'd** offline, and only the pages without a text
   layer. Languages are set with `OCR_LANGUAGES` (default English and Italian).
+- **Images** (PNG, JPG, WebP) are described by a vision model and OCR'd, so
+  photos, diagrams, charts and screenshots are searchable and citable like
+  any document.
 - **Page numbers** are kept for PDFs and shown on citations.
 - **Any language**: each document's language is detected, and a question in
   one language finds passages in another.
@@ -310,8 +325,8 @@ retrieval check let through 37 of 40 answerable questions and flagged 3 of
 ## Quick start with Docker
 
 You only need [Docker](https://www.docker.com/products/docker-desktop/). This
-runs the app and a Postgres database (with pgvector) on
-**http://localhost:3880**.
+runs the app, a Postgres database (with pgvector), a daily backup job and
+the agent's Python sandbox, with the app on **http://localhost:3880**.
 
 ```bash
 cp .env.example .env.local    # add your OPENROUTER_API_KEY
@@ -382,6 +397,7 @@ Set these in `.env.local` (see `.env.example`):
 | `MAX_UPLOAD_MB` | | Per-file limit, default 25 |
 | `DISABLE_BACKGROUND_WORKER` | | Set to `1` and run `npm run worker` separately, e.g. on serverless hosting |
 | `ALLOW_MCP_STDIO` | | Allows MCP servers that run as local commands |
+| `SANDBOX_URL` | | The Python sandbox for `run_python`. Set automatically in Docker; unset, the tool isn't offered |
 
 **Local models** can be configured under **Settings → General → Model**. Choose
 **Local (OpenAI-compatible)**, enter the API base URL (such as
@@ -536,6 +552,9 @@ answer. Other calls:
 - **Deep thinking** with a model that doesn't reason: one review call.
 - **Summaries**: one call per document, once, after indexing.
 - **Today's extract**: one call a day.
+- **Follow-up questions**: one short call per answer (can be turned off).
+- **Images**: one vision call per image, on OpenRouter even with a local
+  model.
 
 With a local model, none of these cost anything. Calls are paced under each provider's per-minute limit, and the
 Ledger shows exact counts.

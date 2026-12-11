@@ -43,6 +43,7 @@ function StatusBadge({ status }: { status: DocumentRecord["status"] }) {
 const STAGE_LABEL: Record<string, string> = {
   queued: "Waiting to be processed",
   ocr: "Reading scanned pages",
+  describing: "Looking at the image",
   embedding: "Indexing passages",
   reembedding: "Re-indexing for the new model",
 };

@@ -6,6 +6,7 @@
 // otherwise from the stored passages with their repeated overlaps removed
 // (lib/rag/document-text.ts), which every document has.
 
+import { imageMimeType } from "./vision";
 import { asc, eq } from "drizzle-orm";
 import { getDb, chunksTable, documentFilesTable } from "@/db";
 import { hyphenVocabulary, joinHyphenated, rebuildSegments, type TextSegment } from "./document-text";
@@ -91,7 +92,9 @@ export async function loadSourceText(documentId: string): Promise<SourceText & {
     .select({ fileName: documentFilesTable.fileName, mimeType: documentFilesTable.mimeType, data: documentFilesTable.data })
     .from(documentFilesTable)
     .where(eq(documentFilesTable.documentId, documentId));
-  if (file) {
+  // Images are indexed from their description, which only the vision model
+  // can redo: re-split their stored text instead.
+  if (file && !imageMimeType(file.fileName)) {
     try {
       const extracted = await extractText(Buffer.from(file.data), file.fileName, file.mimeType);
       if (fileTextUsable(extracted, words(fromPassages.text))) return { ...extracted, from: "file", oldChunks };

@@ -1,3 +1,4 @@
+import { withAttachment } from "./vision";
 import { and, asc, desc, eq, gt } from "drizzle-orm";
 import { getDb, chatsTable, chatMessagesTable } from "@/db";
 import type { AppSettings, ContextUsage } from "@/types";
@@ -34,7 +35,7 @@ export async function loadChatContext(
 
   const afterId = chat.summarizedThroughId ?? 0;
   const rows = await db
-    .select({ role: chatMessagesTable.role, content: chatMessagesTable.content })
+    .select({ role: chatMessagesTable.role, content: chatMessagesTable.content, attachment: chatMessagesTable.attachment })
     .from(chatMessagesTable)
     .where(
       and(
@@ -46,7 +47,7 @@ export async function loadChatContext(
     .orderBy(asc(chatMessagesTable.id));
 
   return {
-    history: rows.map((r) => ({ role: r.role as "user" | "assistant", content: r.content })),
+    history: rows.map((r) => ({ role: r.role as "user" | "assistant", content: withAttachment(r.content, r.attachment) })),
     summary: chat.summary,
   };
 }

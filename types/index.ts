@@ -89,6 +89,8 @@ export type ChatMessage = {
   followUps?: string[] | null;
   /** True while the follow-ups are being written. */
   followUpsLoading?: boolean;
+  /** An image attached to this question: its name, and on the client a preview. */
+  attachment?: MessageAttachment | null;
   rerankMethod?: RerankResultMethod | string;
   agentSteps?: AgentStep[];
   /** Reasoning streaming in for the current round; cleared when the round ends. */
@@ -180,6 +182,16 @@ export type AppSettings = AppLimits & {
   whisperModel: string;
   /** Suggest follow-up questions under answers: one short extra call each. */
   followUps: boolean;
+  /** OpenRouter model that describes images (Shelf uploads, chat attachments). */
+  visionModel: string;
+};
+
+export type MessageAttachment = {
+  name: string;
+  /** What the vision model saw; absent while sending. */
+  description?: string;
+  /** data: URL preview, client side only (not stored). */
+  previewUrl?: string;
 };
 
 // Per-conversation agent controls, sent by the client and persisted on the
@@ -275,6 +287,7 @@ export type StoredChatMessage = {
   webSources?: WebSource[] | null;
   retrievalCheck?: RetrievalCheck | null;
   followUps?: string[] | null;
+  attachment?: { name: string; description: string } | null;
   createdAt: string;
 };
 

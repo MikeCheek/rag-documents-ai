@@ -35,7 +35,7 @@ export function pagesNeedingOcr(pages: string[]): number[] {
  * tesseract.js loads every language from one directory, but each npm data
  * package has its own; copy them into one shared directory (once).
  */
-async function languageDataDir(languages: string[]): Promise<string> {
+export async function languageDataDir(languages: string[]): Promise<string> {
   const dir = path.join(os.tmpdir(), "reading-room-tessdata");
   await mkdir(dir, { recursive: true });
 

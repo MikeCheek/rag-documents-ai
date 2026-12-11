@@ -15,6 +15,8 @@ export type IngestPayload = {
   pages: string[] | null;
   /** Whole text for unpaged formats, else null. */
   text: string | null;
+  /** Set for an image (job.file holds it): its text comes from the vision model and OCR. */
+  image?: { mimeType: string };
 };
 
 export type Job = {

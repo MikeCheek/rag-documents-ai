@@ -7,6 +7,10 @@ const MIME_BY_EXT: Record<string, string> = {
   md: "text/markdown",
   markdown: "text/markdown",
   csv: "text/csv",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
 };
 
 /** A trustworthy type for serving the file back: from its extension, not the browser's claim. */

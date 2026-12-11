@@ -1,5 +1,6 @@
 "use client";
 
+import { SentImageChip } from "./ImageAttach";
 import { createContext, memo, useContext, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
@@ -170,6 +171,8 @@ function AgentStageLine({ stage, detail }: { stage: string; detail?: string }) {
       ? `Calling ${detail}...`
       : stage === "generating"
       ? "Writing answer..."
+      : stage === "describing"
+      ? "Looking at the image..."
       : `Thinking${detail ? ` (${detail})` : ""}...`;
   return <p className="text-sm text-paper-400 font-mono animate-pulse">{label}</p>;
 }
@@ -262,6 +265,13 @@ function MessageBubbleView({
 
     return (
       <div className="flex flex-col items-end animate-rise group">
+        {message.attachment && (
+          <SentImageChip
+            name={message.attachment.name}
+            description={message.attachment.description}
+            previewUrl={message.attachment.previewUrl}
+          />
+        )}
         <div className="flex items-center gap-1">
           <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
             {isLastUserMessage && !editDisabled && (

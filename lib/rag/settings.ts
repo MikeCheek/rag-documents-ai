@@ -1,3 +1,4 @@
+import { DEFAULT_VISION_MODEL } from "./vision-models";
 import { eq } from "drizzle-orm";
 import { getDb, settingsTable } from "@/db";
 import type { AppLimits, AppSettings, QueryOptimizationMode, RerankMode } from "@/types";
@@ -33,6 +34,7 @@ export async function getSettings(): Promise<AppSettings> {
       searxngBaseUrl: row.searxngBaseUrl,
       whisperModel: row.whisperModel,
       followUps: row.followUps,
+      visionModel: row.visionModel,
       queryOptimization: row.queryOptimization as QueryOptimizationMode,
       rerankMethod: row.rerankMethod as RerankMode,
     };
@@ -53,6 +55,7 @@ export async function getSettings(): Promise<AppSettings> {
     searxngBaseUrl: process.env.SEARXNG_BASE_URL?.trim() || null,
     whisperModel: DEFAULT_WHISPER_MODEL,
     followUps: true,
+    visionModel: DEFAULT_VISION_MODEL,
   };
 
   await db.insert(settingsTable).values({ id: 1, ...seed }).onConflictDoNothing();

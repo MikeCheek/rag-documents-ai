@@ -1,3 +1,4 @@
+import { imageMimeType } from "@/lib/rag/vision";
 import { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
 import { getDb, documentsTable } from "@/db";
@@ -35,10 +36,11 @@ export async function POST(req: NextRequest) {
       const db = getDb();
 
       for (const file of files) {
-        if (!isSupportedFile(file.name, file.type)) {
+        const imageType = imageMimeType(file.name, file.type);
+        if (!imageType && !isSupportedFile(file.name, file.type)) {
           send({
             type: "error",
-            message: `${file.name}: unsupported file type. Use PDF, DOCX, TXT, MD, or CSV.`,
+            message: `${file.name}: unsupported file type. Use PDF, DOCX, TXT, MD, CSV, or an image (PNG, JPG, WebP).`,
           });
           continue;
         }
@@ -72,6 +74,17 @@ export async function POST(req: NextRequest) {
         // Shelf shows their progress.
         try {
           const buffer = Buffer.from(await file.arrayBuffer());
+          if (imageType) {
+            // Described and OCR'd in the background worker: both take a while.
+            await saveOriginalFile(doc.id, file.name, buffer);
+            await enqueueJob({
+              type: "ingest",
+              documentId: doc.id,
+              payload: { pages: null, text: null, image: { mimeType: imageType } },
+              file: buffer,
+            });
+            continue;
+          }
           const extracted = await extractText(buffer, file.name, file.type);
           const needsOcr = extracted.pages ? pagesNeedingOcr(extracted.pages).length > 0 : false;
 

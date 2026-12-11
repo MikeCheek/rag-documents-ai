@@ -44,6 +44,24 @@ Query optimization**):
   query, resolving references to earlier messages ("and what about the
   second one?"). Best quality, one extra call per question.
 
+## Questions with several parts
+
+A comparison like "How does GAN training differ from VAE training?" is
+split into one search per side ("GAN training", "VAE training") before
+ranking, so passages about each side make it into the answer instead of
+whichever side ranks higher. It works on English and Italian phrasings
+(*difference between X and Y*, *X vs Y*, *X compared to Y*, *differenza
+tra X e Y*…), at no cost. With **LLM** query optimization, the model can
+also split a question into up to three searches.
+
+Each part gathers 12 candidates; they're merged (36 at most) and ranked
+against the whole question.
+
+On the 44 test questions this changed nothing: none of them is a
+comparison, and on six extra comparison questions the right documents were
+found 5 times out of 6 both with and without splitting. It's kept as a
+safety net for comparisons whose two sides live in different documents.
+
 ## Hybrid search
 
 Two searches run at the same time, over every ready document (or only the

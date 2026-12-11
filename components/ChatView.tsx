@@ -1,5 +1,6 @@
 "use client";
 
+import { AttachImageButton, PendingImageChip, readImageFile, type PendingImage } from "./ImageAttach";
 import { ConversationSkeleton } from "./Skeleton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -65,6 +66,7 @@ function storedToChatMessage(m: StoredChatMessage): ChatMessage {
     webSources: m.webSources ?? undefined,
     retrievalCheck: m.retrievalCheck ?? undefined,
     followUps: m.followUps ?? undefined,
+    attachment: m.attachment ?? undefined,
   };
 }
 
@@ -90,6 +92,9 @@ export function ChatView({
   // The URL named a chat that doesn't exist (deleted, or a mistyped link).
   const [notFound, setNotFound] = useState(false);
   const [input, setInput] = useState("");
+  // An image attached to the next question (components/ImageAttach.tsx).
+  const [image, setImage] = useState<PendingImage | null>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   // Documents the next questions are limited to; empty = all of them.
   const [scope, setScope] = useState<string[]>([]);
@@ -318,7 +323,17 @@ export function ChatView({
     const documentScope = activeScope.length
       ? readyDocs.filter((d) => activeScope.includes(d.id)).map((d) => ({ id: d.id, name: d.name }))
       : null;
-    const userMsg: ChatMessage = { id: uid(), role: "user", content: question, mode, editGroupId, documentScope };
+    const sentImage = image;
+    setImage(null);
+    const userMsg: ChatMessage = {
+      id: uid(),
+      role: "user",
+      content: question,
+      mode,
+      editGroupId,
+      documentScope,
+      attachment: sentImage ? { name: sentImage.name, previewUrl: sentImage.dataUrl } : undefined,
+    };
     const agentOptions =
       mode === "agent"
         ? { deepThinking: activeDeepMode === "thinking", deepResearch: activeDeepMode === "research" }
@@ -366,6 +381,7 @@ export function ChatView({
           mode,
           editGroupId,
           documentIds: activeScope.length ? activeScope : undefined,
+          image: sentImage ? { name: sentImage.name, mimeType: sentImage.mimeType, data: sentImage.dataUrl } : undefined,
           ...agentOptions,
         }),
         signal: controller.signal,
@@ -672,10 +688,23 @@ export function ChatView({
             }}
             className="max-w-[720px] mx-auto flex flex-col rounded-2xl border border-ink-600 bg-ink-800 px-3 pt-2.5 pb-2 shadow-card focus-within:border-brass-400/60 transition-colors"
           >
+            {image && <PendingImageChip image={image} onRemove={() => setImage(null)} />}
+            {imageError && <p className="mb-1 text-xs text-rust-400">{imageError}</p>}
             <textarea
               ref={textareaRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              onPaste={async (e) => {
+                const file = Array.from(e.clipboardData.files).find((f) => f.type.startsWith("image/"));
+                if (!file) return;
+                e.preventDefault();
+                const result = await readImageFile(file);
+                if (typeof result === "string") setImageError(result);
+                else {
+                  setImageError(null);
+                  setImage(result);
+                }
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
@@ -696,6 +725,14 @@ export function ChatView({
             />
             <div className="flex items-center gap-2 mt-1.5">
               <ComposerOptionsButton disabled={isBusy} />
+              <AttachImageButton
+                disabled={isBusy}
+                onPick={(img) => {
+                  setImageError(null);
+                  setImage(img);
+                }}
+                onError={setImageError}
+              />
               <div className="flex-1" />
               <VoiceInputButton value={input} onChange={setInput} disabled={isBusy} />
               {isBusy ? (

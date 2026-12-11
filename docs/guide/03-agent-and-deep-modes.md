@@ -13,12 +13,35 @@ results, and call more tools before it writes the answer. Switch to it with
 | `web_search` | Searches the web through SearXNG. Takes a query, a number of results (1–10, default 5), and a category: `general`, or `science` for research papers (arXiv, Semantic Scholar, PubMed…), whose results come with authors, date and often a PDF. Only offered when a SearXNG address is set. |
 | `fetch_web_page` | Reads one public web page or online PDF and returns its title, site, author, date and article text (12,000 characters by default, at most 30,000). Every page read is recorded as a web source of the answer. |
 | `calculator` | Exact arithmetic, such as `(12 + 8) * 3 / 2`. |
+| `run_python` | Runs Python code in a locked-down sandbox and returns its output and any plots. See [Running code](#running-code). Only offered when the sandbox is running. |
 | `current_datetime` | The current date and time in any time zone. |
 | `remember`, `list_memories`, `forget` | Memory that lasts across chats (see below). |
 | Your tools | HTTP APIs and MCP servers you add under **Method → Integrations**. See [Integrations](06-integrations.md). |
 
 The agent's tool calls appear live in the **Thinking** panel above the
 answer, with their inputs and results, and are saved with the answer.
+
+## Running code
+
+The `run_python` tool lets the agent analyze data and check its own math
+by writing and running Python. It's useful for questions like "plot the
+monthly totals in my sales CSV" or "fit a trend line to these numbers".
+
+- **What's available**: Python 3.12 with numpy, pandas, matplotlib and
+  scipy.
+- **Your documents**: the agent can pass documents from your Shelf to the
+  code by name; they appear in a `data/` folder. A CSV or text file is the
+  original file; for other documents, it's their text. **Search in** limits
+  which documents it can pass.
+- **Plots**: figures drawn with matplotlib come back as images under the
+  answer (up to 4); click one to enlarge it.
+- **Limits**: 30 seconds per run, 1.5 GB of memory, no internet, and no
+  access to the app, its database or your computer. Files written during a
+  run are deleted afterwards.
+
+The sandbox is its own container (`sandbox` in `docker-compose.yml`) on a
+network with no way out, with a read-only file system and no privileges.
+If it isn't running, the tool isn't offered.
 
 ## The Shelf check
 

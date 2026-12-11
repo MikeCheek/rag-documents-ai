@@ -1,3 +1,4 @@
+import { describeImage, parseChatImage, visionAvailable, withAttachment } from "@/lib/rag/vision";
 import { NextRequest } from "next/server";
 import { eq, inArray } from "drizzle-orm";
 import { getDb, chatsTable, chatMessagesTable, documentsTable } from "@/db";
@@ -90,6 +91,51 @@ export async function POST(req: NextRequest) {
         return;
       }
 
+      // An attached image is described first, with the question in mind,
+      // and travels as text from there (lib/rag/vision.ts): every answering
+      // model can use it, local ones included.
+      const image = parseChatImage(body?.image);
+      if (typeof image === "string") {
+        send({ type: "error", message: image });
+        close();
+        return;
+      }
+      let attachment: { name: string; description: string } | null = null;
+      if (image) {
+        if (!visionAvailable()) {
+          send({ type: "error", message: "Reading images needs an OpenRouter key (OPENROUTER_API_KEY)." });
+          close();
+          return;
+        }
+        send({ type: "stage", stage: "describing", detail: image.name });
+        let description: string;
+        try {
+          description = await describeImage(
+            image.data,
+            image.mimeType,
+            { kind: "question", question: query },
+            await getSettings(),
+            req.signal
+          );
+        } catch (err: any) {
+          if (req.signal.aborted) throw err;
+          const status = Number(err?.status);
+          send({
+            type: "error",
+            message:
+              status === 429 || status >= 500
+                ? "The free vision models are all busy right now, so the image couldn't be read. Try again in a minute, or pick another vision model in Method > General."
+                : `The image couldn't be read: ${err?.message ?? err}`,
+          });
+          close();
+          return;
+        }
+        attachment = { name: image.name, description };
+      }
+      // What the models get; the chat shows and stores the question alone.
+      const question = withAttachment(query, attachment);
+      const searchQuery = attachment ? `${query} ${attachment.description.slice(0, 400)}` : query;
+
       const db = getDb();
 
       // Saved on the question (with names, so it still reads correctly if a
@@ -131,11 +177,11 @@ export async function POST(req: NextRequest) {
       // older messages into the summary first (lib/rag/compaction.ts).
       let compactionCalls = 0;
       const limits = await contextLimitsFor(settings);
-      if (conversationTokens(summary, history, query) > limits.budgetTokens) {
+      if (conversationTokens(summary, history, question) > limits.budgetTokens) {
         send({ type: "stage", stage: "compacting", detail: "the conversation is close to the model's context limit" });
         try {
           const result = await timing.time("compaction", () =>
-            compactChat(activeChatId, { pending: query, abortSignal: req.signal })
+            compactChat(activeChatId, { pending: question, abortSignal: req.signal })
           );
           compactionCalls = result.llmCalls;
           if (result.compacted) ({ history, summary } = await loadChatContext(activeChatId));
@@ -154,6 +200,7 @@ export async function POST(req: NextRequest) {
         mode,
         editGroupId,
         documentScope,
+        attachment,
       });
       awaitingReply = true;
 
@@ -167,7 +214,7 @@ export async function POST(req: NextRequest) {
         const deepThinking = body?.deepThinking === true && !deepResearch;
         const { finalContent, steps, sources, webSources: foundWebSources, rerankMethod, llmCallCount: agentCalls, promptTokens, thinking } =
           await runAgentLoop(
-          query,
+          question,
           history,
           summary,
           activeChatId,
@@ -255,7 +302,7 @@ export async function POST(req: NextRequest) {
       // RAG mode: fixed retrieve-then-answer pipeline.
       // ---------------------------------------------------------------
       const retrieval = await runRetrievalPipeline(
-        query,
+        searchQuery,
         history,
         summary,
         settings,
@@ -280,7 +327,7 @@ export async function POST(req: NextRequest) {
         ? { check: null, sources: retrieval.sources, rerankMethod: retrieval.rerankMethod, llmCalls: 0 }
         : await timing.time("retrieval_check", () =>
             checkAndCorrect({
-              query,
+              query: question,
               sources: retrieval.sources,
               rerankMethod: retrieval.rerankMethod,
               settings,
@@ -322,7 +369,7 @@ export async function POST(req: NextRequest) {
           limits.windowTokens -
           answerReserveTokens(limits.windowTokens) -
           estimateTokens(systemPrompt) -
-          conversationTokens(null, history, `Question: ${query}`) -
+          conversationTokens(null, history, `Question: ${question}`) -
           32;
         expandedPassages = fitPassages(
           await citablePassages(sources),
@@ -358,7 +405,7 @@ export async function POST(req: NextRequest) {
                   ...history.map((m) => ({ role: m.role, content: m.content })),
                   {
                     role: "user",
-                    content: ragUserMessage(context, query),
+                    content: ragUserMessage(context, question),
                   },
                 ],
               },

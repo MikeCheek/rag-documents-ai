@@ -36,6 +36,22 @@ minutes. A failed attempt is retried every 30 minutes, up to 5 times a day.
 
 It costs one model call a day.
 
+### Review cards
+
+The same call also writes a short recall question about the passage. From
+the next day, it comes back under Today's extract as a review card:
+
+1. Read the question and try to answer it.
+2. **Show the answer** reveals the model's answer, with a link to read the
+   passage.
+3. Mark it **Remembered** or **Didn't remember**.
+
+A remembered card comes back after 3, 7, 16, 35 and then every 90 days; one
+you didn't remember starts again from tomorrow. This is spaced repetition:
+each review comes about when you'd start to forget, so the passages stick
+with little effort. Due cards show one at a time, oldest first, with a
+count of how many are left.
+
 ## The Constellation
 
 A 3D map of meaning. Type a word or phrase and it's placed among the

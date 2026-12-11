@@ -1,5 +1,6 @@
 "use client";
 
+import { VisionModelSettings } from "@/components/settings/VisionModelSettings";
 import { SkeletonBar } from "@/components/Skeleton";
 import { useEffect, useState } from "react";
 import { Check, SlidersHorizontal, Bot, Brain, AlertTriangle, Database, Mic, Plug } from "lucide-react";
@@ -249,6 +250,20 @@ export default function SettingsPage() {
                     value={settings.followUps ? "on" : "off"}
                     onChange={(value) => update({ followUps: value === "on" })}
                     saving={savingKey === "followUps"}
+                  />
+                </section>
+
+                <section>
+                  <h2 className="text-xs text-paper-400 mb-3">Images</h2>
+                  <p className="text-xs text-paper-400 mb-3 leading-relaxed">
+                    Images you add to the Shelf or attach to a question are described by this vision model
+                    on OpenRouter, even when answers come from a local model: one extra call per image.
+                    Text in Shelf images is also read with OCR, offline.
+                  </p>
+                  <VisionModelSettings
+                    value={settings.visionModel}
+                    saving={savingKey === "visionModel"}
+                    onSave={(model) => update({ visionModel: model })}
                   />
                 </section>
               </>

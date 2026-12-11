@@ -16,6 +16,9 @@ refreshing, the back button and links all work.
 - The **+** button opens the deep modes (see
   [Agent mode and deep modes](03-agent-and-deep-modes.md)). When one is on,
   a tag next to "Search in" says so.
+- The **image** button attaches a picture (PNG, JPG or WebP) to the
+  question; you can also paste one into the box. See
+  [Images in a question](#images-in-a-question).
 - The **microphone** dictates with Whisper, a speech-recognition model
   that runs in your browser, offline. Pick its size and language under
   **Method → Voice**.
@@ -35,6 +38,34 @@ written.
 
 Each answer is labeled with its mode (RAG or Agent), the number of model
 calls and the time taken.
+
+## Follow-up questions
+
+Under the latest answer, three suggested next questions appear as buttons;
+clicking one sends it. They're written by one short model call after the
+answer, so they show a moment later, and are saved with the answer. Turn
+them off under **Method → General → Follow-up questions**.
+
+## Images in a question
+
+Attach an image with the image button next to **+**, or paste one into the
+prompt box. Before the answer, a vision model on OpenRouter describes the
+image with your question in mind: any text in it word for word, numbers,
+chart values, labels. That description is what the answering model gets,
+so any model can use it, local ones included.
+
+- The question bubble shows the image; hovering over it after a reload
+  shows what the vision model saw.
+- In RAG mode the description also helps the search, so "what does my
+  textbook say about this diagram?" finds the right passages.
+- The description stays in the conversation, so follow-up questions about
+  the image work without attaching it again.
+- Photos are scaled to 2,048 pixels on the longest side before sending.
+  The limit is 8 MB.
+- It needs an OpenRouter key, even when answers come from a local model,
+  and costs one extra call. Which model describes images is set under
+  **Method → General → Images**; when the free ones are busy, the next free
+  vision model is tried, and if all are busy the chat says so.
 
 ## Citations and the Sources panel
 

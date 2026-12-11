@@ -2,13 +2,14 @@
 
 ## How it's deployed
 
-With Docker Compose (`docker-compose.yml`), three containers run:
+With Docker Compose (`docker-compose.yml`), four containers run:
 
 | Container | What it does |
 |---|---|
 | `app` | The web app, its API and the background worker, on http://localhost:3880 |
 | `db` | Postgres 16 with pgvector: documents, passages, chats, jobs, settings. Also reachable from this computer at `127.0.0.1:5433` |
 | `backup` | A daily dump of the database into `backups/` |
+| `sandbox` | Runs the agent's Python code (`run_python`). It sits on an internal network that only the app can reach and that has no way out to the internet, with a read-only file system, no privileges, and limits of 2 CPUs, 2 GB of memory and 128 processes |
 
 Both ports are bound to `127.0.0.1`, so only this computer can reach them.
 Data lives in Docker volumes: `pgdata` for the database, `models` for the

@@ -7,7 +7,8 @@ from here.
 
 - Drop files on the upload area, or click **Choose files**. Several at once
   is fine.
-- **Formats**: PDF, Word (DOCX), plain text (TXT), Markdown (MD) and CSV.
+- **Formats**: PDF, Word (DOCX), plain text (TXT), Markdown (MD), CSV, and
+  images (PNG, JPG, WebP).
 - **Size**: up to 25 MB per file by default (`MAX_UPLOAD_MB` changes it).
 - During the upload only the text is read from the file, which takes
   seconds. Everything else happens in the background (below), so you can
@@ -65,6 +66,23 @@ text cleanup or the embedding model), existing documents are processed
 again in the background. They stay searchable throughout: each switches to
 its new passages all at once. The top bar shows, for example, "Re-splitting
 12 documents".
+
+### Images
+
+An image on the Shelf is indexed by its text, so it can be searched and
+cited like any document:
+
+1. A vision model on OpenRouter describes it: what it is, what it shows,
+   chart values and labels, and any text in it word for word. The tile
+   shows *Looking at the image* meanwhile.
+2. OCR reads the text in it, offline (Tesseract, the same as for scanned
+   PDFs). On photos, OCR that finds only a few stray characters is dropped.
+3. The two are split into passages and embedded as usual.
+
+The reader shows the image above that text. Describing needs an OpenRouter
+key; without one, only images with text in them can be added, from OCR.
+When the free vision models are all busy, the image waits and is tried
+again every 30 seconds instead of failing.
 
 ## Finding and organizing documents
 
