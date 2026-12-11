@@ -1,5 +1,6 @@
 "use client";
 
+import { ChatListSkeleton } from "./Skeleton";
 import { useState } from "react";
 import { MoreHorizontal, Pin, PinOff, Plus, Trash2, MessageSquare } from "lucide-react";
 import type { ChatSummary } from "@/types";
@@ -8,6 +9,7 @@ import { InlineEditableText } from "./InlineEditableText";
 
 export function ChatList({
   chats,
+  loading,
   activeChatId,
   onSelect,
   onNew,
@@ -16,6 +18,8 @@ export function ChatList({
   onDelete,
 }: {
   chats: ChatSummary[];
+  /** True until the list has loaded once: shows placeholder rows. */
+  loading?: boolean;
   activeChatId: string | null;
   onSelect: (id: string) => void;
   onNew: () => void;
@@ -36,7 +40,9 @@ export function ChatList({
         New chat
       </button>
 
-      {chats.length === 0 && (
+      {loading && chats.length === 0 && <ChatListSkeleton />}
+
+      {!loading && chats.length === 0 && (
         <p className="text-sm text-paper-400 px-1.5 py-4 text-center leading-relaxed">
           No conversations yet.
           <br />

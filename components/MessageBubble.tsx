@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { createContext, useContext, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
 import remarkMath from "remark-math";
@@ -330,63 +330,16 @@ export function MessageBubble({
   const showStageOnly =
     message.isStreaming && !message.content && !hasSteps && !message.liveReasoning && message.stage;
   const sourceCount = message.sources?.length ?? 0;
+  // The latest onCiteClick without changing the context value on every
+  // render (the parent passes a new arrow each time).
+  const citeRef = useRef(onCiteClick);
+  citeRef.current = onCiteClick;
+  const isStreaming = !!message.isStreaming;
+  const bubbleContext = useMemo(
+    () => ({ sourceCount, isStreaming, onCiteClick: (i: number) => citeRef.current(i) }),
+    [sourceCount, isStreaming]
+  );
 
-  const components: Components = {
-    a: ({ href, children }) => {
-      if (href?.startsWith("#cite-")) {
-        const n = parseInt(href.replace("#cite-", ""), 10);
-        const valid = n >= 1 && n <= sourceCount;
-        return (
-          <button
-            onClick={() => valid && onCiteClick(n - 1)}
-            className={cn(
-              "inline-flex items-center justify-center h-[18px] min-w-[18px] px-1 rounded-full border text-[10px] font-mono align-super mx-0.5 -translate-y-px transition-colors",
-              valid
-                ? "border-brass-400/70 text-brass-300 hover:bg-brass-400/10 cursor-pointer"
-                : "border-ink-600 text-paper-400"
-            )}
-          >
-            {n}
-          </button>
-        );
-      }
-      return (
-        <a href={href} target="_blank" rel="noreferrer" className="underline">
-          {children}
-        </a>
-      );
-    },
-    table: ({ children }) => (
-      <div className="overflow-x-auto -mx-1 px-1">
-        <table>{children}</table>
-      </div>
-    ),
-    // Fenced blocks: ```chart and ```mermaid become visuals, everything
-    // else a highlighted code block with a copy button.
-    pre: ({ node, children }) => {
-      const code = node?.children?.[0] as any;
-      const classes: string[] = code?.properties?.className ?? [];
-      const language = classes.find((c) => String(c).startsWith("language-"))?.slice("language-".length);
-      const raw = hastText(code);
-      if (language === "chart") return <ChartBlock source={raw} streaming={message.isStreaming} />;
-      if (language === "mermaid") return <MermaidDiagram source={raw} streaming={message.isStreaming} />;
-      return (
-        <CodeBlock language={language} raw={raw}>
-          {children}
-        </CodeBlock>
-      );
-    },
-    blockquote: ({ node, children }) => {
-      const kind = (node?.properties as any)?.dataCallout as string | undefined;
-      if (!kind) return <blockquote>{children}</blockquote>;
-      return (
-        <div className={`callout callout-${kind}`} role="note">
-          <p className="callout-title">{CALLOUT_TITLE[kind] ?? kind}</p>
-          {children}
-        </div>
-      );
-    },
-  };
 
   return (
     <div className="flex justify-start animate-rise group">
@@ -435,13 +388,15 @@ export function MessageBubble({
                   )}
 
                   <div className="prose-answer text-[15px] text-paper-200 leading-relaxed">
-                    <ReactMarkdown
-                      remarkPlugins={[remarkGfm, remarkMath, remarkCallouts]}
-                      rehypePlugins={[rehypeKatex, [rehypeHighlight, { plainText: ["chart", "mermaid"] }]]}
-                      components={components}
-                    >
-                      {prepareContent(message.content)}
-                    </ReactMarkdown>
+                    <BubbleContext.Provider value={bubbleContext}>
+                      <ReactMarkdown
+                        remarkPlugins={REMARK_PLUGINS}
+                        rehypePlugins={REHYPE_PLUGINS}
+                        components={MARKDOWN_COMPONENTS}
+                      >
+                        {prepareContent(message.content)}
+                      </ReactMarkdown>
+                    </BubbleContext.Provider>
                     {message.isStreaming && (
                       <span className="inline-block w-1.5 h-4 bg-brass-400 align-middle ml-0.5 animate-blink" />
                     )}
@@ -603,6 +558,79 @@ function CitationCheckNotice({ check }: { check: CitationCheck }) {
     </div>
   );
 }
+
+// The markdown renderers live outside the component, so they keep the same
+// identity across renders: defined inline, every re-render of the chat
+// (typing in the prompt box, another message streaming) gave React new
+// component types, which remounted every diagram and chart, redrawing them
+// from a placeholder. The per-message values they need come from context.
+const BubbleContext = createContext<{
+  sourceCount: number;
+  onCiteClick: (index: number) => void;
+  isStreaming: boolean;
+}>({ sourceCount: 0, onCiteClick: () => {}, isStreaming: false });
+
+const MARKDOWN_COMPONENTS: Components = {
+  a: function Link({ href, children }) {
+    const { sourceCount, onCiteClick } = useContext(BubbleContext);
+    if (href?.startsWith("#cite-")) {
+      const n = parseInt(href.replace("#cite-", ""), 10);
+      const valid = n >= 1 && n <= sourceCount;
+      return (
+        <button
+          onClick={() => valid && onCiteClick(n - 1)}
+          className={cn(
+            "inline-flex items-center justify-center h-[18px] min-w-[18px] px-1 rounded-full border text-[10px] font-mono align-super mx-0.5 -translate-y-px transition-colors",
+            valid
+              ? "border-brass-400/70 text-brass-300 hover:bg-brass-400/10 cursor-pointer"
+              : "border-ink-600 text-paper-400"
+          )}
+        >
+          {n}
+        </button>
+      );
+    }
+    return (
+      <a href={href} target="_blank" rel="noreferrer" className="underline">
+        {children}
+      </a>
+    );
+  },
+  table: ({ children }) => (
+    <div className="overflow-x-auto -mx-1 px-1">
+      <table>{children}</table>
+    </div>
+  ),
+  // Fenced blocks: ```chart and ```mermaid become visuals, everything
+  // else a highlighted code block with a copy button.
+  pre: function Pre({ node, children }) {
+  const { isStreaming } = useContext(BubbleContext);
+    const code = node?.children?.[0] as any;
+    const classes: string[] = code?.properties?.className ?? [];
+    const language = classes.find((c) => String(c).startsWith("language-"))?.slice("language-".length);
+    const raw = hastText(code);
+    if (language === "chart") return <ChartBlock source={raw} streaming={isStreaming} />;
+    if (language === "mermaid") return <MermaidDiagram source={raw} streaming={isStreaming} />;
+    return (
+      <CodeBlock language={language} raw={raw}>
+        {children}
+      </CodeBlock>
+    );
+  },
+  blockquote: ({ node, children }) => {
+    const kind = (node?.properties as any)?.dataCallout as string | undefined;
+    if (!kind) return <blockquote>{children}</blockquote>;
+    return (
+      <div className={`callout callout-${kind}`} role="note">
+        <p className="callout-title">{CALLOUT_TITLE[kind] ?? kind}</p>
+        {children}
+      </div>
+    );
+  },
+};
+
+const REMARK_PLUGINS = [remarkGfm, remarkMath, remarkCallouts];
+const REHYPE_PLUGINS: any[] = [rehypeKatex, [rehypeHighlight, { plainText: ["chart", "mermaid"] }]];
 
 const CALLOUT_TITLE: Record<string, string> = {
   note: "Note",

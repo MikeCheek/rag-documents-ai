@@ -5,6 +5,7 @@ import { ChatList } from "./ChatList";
 
 export function Sidebar({
   chats,
+  chatsLoading,
   activeChatId,
   onSelectChat,
   onNewChat,
@@ -19,6 +20,7 @@ export function Sidebar({
   onPinChat: (id: string, pinned: boolean) => void;
   onRenameChat: (id: string, title: string) => void;
   onDeleteChat: (id: string) => void;
+  chatsLoading?: boolean;
 }) {
   return (
     <aside className="w-[320px] shrink-0 border-r border-ink-600 bg-ink-850 flex flex-col h-full">
@@ -28,6 +30,7 @@ export function Sidebar({
 
       <ChatList
         chats={chats}
+        loading={chatsLoading}
         activeChatId={activeChatId}
         onSelect={onSelectChat}
         onNew={onNewChat}

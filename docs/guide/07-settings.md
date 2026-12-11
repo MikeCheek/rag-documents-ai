@@ -99,7 +99,8 @@ For automatic daily backups of the whole database, see
 Each action asks you to type a confirmation:
 
 - **Delete all chats.**
-- **Delete all documents** (with their passages and files).
+- **Delete all documents** (with their passages and files). The app's
+  own guide stays.
 - **Clear usage history** (the Ledger's counts and timings).
 - **Reset limits** to their defaults.
 - **Clear memory** (everything the agent remembers).

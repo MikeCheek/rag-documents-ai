@@ -26,7 +26,7 @@ export function ChatWorkspace() {
   const activeChatId = chatIdFromPath(pathname);
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const { chats, setChats, loadChats, openChat, pinChat, renameChat, deleteChat } = useChats(activeChatId);
+  const { chats, chatsLoaded, setChats, loadChats, openChat, pinChat, renameChat, deleteChat } = useChats(activeChatId);
 
   useEffect(() => {
     fetch("/api/documents")
@@ -59,6 +59,7 @@ export function ChatWorkspace() {
       <div className="hidden md:flex h-full">
         <Sidebar
           chats={chats}
+          chatsLoading={!chatsLoaded}
           activeChatId={activeChatId}
           onSelectChat={(id) => openChat(id)}
           onNewChat={() => openChat(null)}
@@ -70,6 +71,7 @@ export function ChatWorkspace() {
       <NavDrawer>
         <ChatList
           chats={chats}
+          loading={!chatsLoaded}
           activeChatId={activeChatId}
           onSelect={(id) => openChat(id)}
           onNew={() => openChat(null)}

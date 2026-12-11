@@ -270,9 +270,10 @@ The README is the overview. Each part of the app has its own guide in
 **The guides are on your Shelf too.** When the app starts, it adds this
 README and every guide as documents named "Reading Room guide: …", so you
 can ask the chat how any part of the app works. They're indexed like an
-upload, and updated whenever the app is updated with changed guides.
-Delete one and it stays deleted; set `APP_GUIDE_ON_SHELF=0` to turn the
-whole thing off. They're left out of Today's extract and of exports.
+upload, updated whenever the app is updated with changed guides, and kept
+in a collapsible **App guide** section at the bottom of the Shelf. They
+can't be deleted or renamed; set `APP_GUIDE_ON_SHELF=0` to stop adding
+them. They're left out of Today's extract and of exports.
 
 ## Benchmarks
 

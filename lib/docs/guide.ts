@@ -4,8 +4,10 @@
 //
 //  - a guide file not seen before is added and indexed like an upload;
 //  - one whose text changed (the app was updated) is indexed again in
-//    place, keeping the document searchable meanwhile;
-//  - one the user deleted from the Shelf stays deleted;
+//    place, under the same document;
+//  - one whose document is missing is added again: the guide can't be
+//    deleted from the Shelf (the API refuses), so this only follows a
+//    restore or a change made directly in the database;
 //  - one no longer shipped with the app is removed.
 //
 // APP_GUIDE_ON_SHELF=0 turns it off. Screenshots and links to other files
@@ -76,15 +78,21 @@ export async function syncGuideDocuments(root = process.cwd()): Promise<void> {
     const hash = hashOf(file.text);
     const row = byKey.get(file.key);
     const name = `${GUIDE_NAME_PREFIX}${file.title}.md`;
-    if (row && (row.documentId === null || row.contentHash === hash)) continue; // deleted by the user, or current
+    if (row && row.documentId !== null && row.contentHash === hash) continue; // current
 
-    if (!row) {
+    if (!row || row.documentId === null) {
       const [doc] = await db
         .insert(documentsTable)
         .values({ name, fileType: "md", status: "queued", stage: "queued" })
         .returning({ id: documentsTable.id });
       await enqueueJob({ type: "ingest", documentId: doc.id, payload: { pages: null, text: file.text } });
-      await db.insert(guideDocumentsTable).values({ key: file.key, contentHash: hash, documentId: doc.id });
+      await db
+        .insert(guideDocumentsTable)
+        .values({ key: file.key, contentHash: hash, documentId: doc.id })
+        .onConflictDoUpdate({
+          target: guideDocumentsTable.key,
+          set: { contentHash: hash, documentId: doc.id, updatedAt: new Date() },
+        });
       added++;
     } else {
       // Indexed again in place (the new passages replace the old ones in one

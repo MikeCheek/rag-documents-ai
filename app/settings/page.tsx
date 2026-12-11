@@ -1,5 +1,6 @@
 "use client";
 
+import { SkeletonBar } from "@/components/Skeleton";
 import { useEffect, useState } from "react";
 import { Check, SlidersHorizontal, Bot, Brain, AlertTriangle, Database, Mic, Plug } from "lucide-react";
 import type { AppSettings, QueryOptimizationMode, RerankMode } from "@/types";
@@ -162,7 +163,15 @@ export default function SettingsPage() {
         )}
 
         {!settings ? (
-          <p className="text-sm text-paper-400 py-10 text-center">Loading...</p>
+          <div className="flex flex-col gap-6 max-w-2xl animate-pulse" aria-busy="true" aria-label="Loading settings">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="flex flex-col gap-2.5">
+                <SkeletonBar className="h-4 w-40" />
+                <SkeletonBar className="h-3 w-full" />
+                <SkeletonBar className="h-9 w-full rounded-lg" />
+              </div>
+            ))}
+          </div>
         ) : (
           <div className="flex flex-col gap-10">
             {tab === "general" && (

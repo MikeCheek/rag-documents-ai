@@ -111,5 +111,18 @@ under an answer. They go through the same processing as an upload. See
 
 Documents named "Reading Room guide: …" are these guides, loaded
 automatically so you can ask the chat about the app. They are refreshed
-when the app is updated. Deleting one removes it for good. They are not
-used for Today's extract.
+when the app is updated.
+
+- **Where they are:** in the **App guide** section at the bottom of the
+  Shelf, collapsed by default. Click its header to show the documents; the
+  Shelf remembers whether you left it open. They don't count in the
+  Shelf's totals, filters or grouping.
+- **They always stay:** the guide's documents have no delete button and
+  can't be renamed, and **Delete all documents** in Settings keeps them.
+  If one goes missing anyway (after restoring a backup, say), it's added
+  again on the next start.
+- **Where else they're used:** the chat can search them like any
+  document, and you can limit a chat to them with **Search in**. They are
+  not used for Today's extract, and they're not in exports.
+
+To stop adding them at all, set `APP_GUIDE_ON_SHELF=0`.

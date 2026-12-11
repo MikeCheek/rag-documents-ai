@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { memo, useEffect, useId, useState } from "react";
 import { Maximize2, X } from "lucide-react";
 import { prepareMermaid, repairMermaid } from "@/lib/rich/mermaid-repair";
 
@@ -43,9 +43,32 @@ function loadMermaid() {
   return mermaidPromise;
 }
 
+// Drawn diagrams by source, so a diagram that does mount again (reopening a
+// chat, a list re-render) appears at once instead of flashing a placeholder.
+const svgCache = new Map<string, string>();
+function remember(source: string, svg: string) {
+  svgCache.set(source, svg);
+  if (svgCache.size > 60) svgCache.delete(svgCache.keys().next().value!);
+}
+
+/**
+ * mermaid measures a diagram by drawing it in a temporary element, which by
+ * default goes at the end of <body>: a tall diagram briefly made the page
+ * taller, which on a phone moved the browser's address bar and the scroll
+ * position. Drawn in a fixed, hidden box instead, it never affects layout.
+ */
+function offscreenBox(): HTMLElement {
+  const box = document.createElement("div");
+  box.setAttribute("aria-hidden", "true");
+  box.style.cssText =
+    "position:fixed;left:-10000px;top:0;width:1200px;height:0;overflow:hidden;visibility:hidden;pointer-events:none;contain:strict";
+  document.body.appendChild(box);
+  return box;
+}
+
 export function MermaidDiagram({ source, streaming }: { source: string; streaming?: boolean }) {
   const id = "mmd-" + useId().replace(/[^a-zA-Z0-9]/g, "");
-  const [svg, setSvg] = useState<string | null>(null);
+  const [svg, setSvg] = useState<string | null>(() => svgCache.get(source) ?? null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
 
@@ -60,7 +83,14 @@ export function MermaidDiagram({ source, streaming }: { source: string; streamin
   useEffect(() => {
     // While streaming the source is incomplete; render once it's final.
     if (streaming) return;
+    const cached = svgCache.get(source);
+    if (cached) {
+      setSvg(cached);
+      setError(null);
+      return;
+    }
     let cancelled = false;
+    const box = offscreenBox();
     loadMermaid()
       .then(async (mermaid) => {
         // Styling removed (it clashes with the dark theme); if the model's
@@ -69,17 +99,19 @@ export function MermaidDiagram({ source, streaming }: { source: string; streamin
         const prepared = prepareMermaid(source);
         try {
           await mermaid.parse(prepared);
-          return mermaid.render(id, prepared);
+          return mermaid.render(id, prepared, box);
         } catch (firstError) {
           const repaired = repairMermaid(prepared);
           if (repaired === prepared) throw firstError;
           document.getElementById("d" + id)?.remove();
-          return mermaid.render(id, repaired);
+          return mermaid.render(id, repaired, box);
         }
       })
       .then(({ svg }: { svg: string }) => {
+        const sized = naturalSize(svg);
+        remember(source, sized);
         if (!cancelled) {
-          setSvg(naturalSize(svg));
+          setSvg(sized);
           setError(null);
         }
       })
@@ -87,7 +119,8 @@ export function MermaidDiagram({ source, streaming }: { source: string; streamin
         if (!cancelled) setError(err?.message?.split("\n")[0] ?? "Invalid diagram");
         // mermaid leaves an error element behind on failure.
         document.getElementById("d" + id)?.remove();
-      });
+      })
+      .finally(() => box.remove());
     return () => {
       cancelled = true;
     };
@@ -117,11 +150,7 @@ export function MermaidDiagram({ source, streaming }: { source: string; streamin
         {/* Natural size, scrolling sideways when wider than the chat column:
             shrinking a wide diagram to fit makes its text unreadable. */}
         <div className="overflow-x-auto p-3">
-          <div
-            className="w-max mx-auto"
-            // Sanitized by mermaid (securityLevel: "strict").
-            dangerouslySetInnerHTML={{ __html: svg }}
-          />
+          <SvgHost className="w-max mx-auto" svg={svg} />
         </div>
       </figure>
       {expanded && (
@@ -142,13 +171,23 @@ export function MermaidDiagram({ source, streaming }: { source: string; streamin
             </button>
           </div>
           <div className="flex-1 overflow-auto px-6 pb-6" onClick={(e) => e.stopPropagation()}>
-            <div className="mermaid-diagram w-max mx-auto rounded-lg border border-ink-600 bg-ink-850 p-6" dangerouslySetInnerHTML={{ __html: svg }} />
+            <SvgHost className="mermaid-diagram w-max mx-auto rounded-lg border border-ink-600 bg-ink-850 p-6" svg={svg} />
           </div>
         </div>
       )}
     </>
   );
 }
+
+/**
+ * The drawn SVG, re-rendered only when it changes. Without this, every
+ * re-render of the chat wrote the same markup back into the page, which
+ * replaced the diagram's nodes each time (a visible flash on phones).
+ * Sanitized by mermaid (securityLevel: "strict").
+ */
+const SvgHost = memo(function SvgHost({ svg, className }: { svg: string; className: string }) {
+  return <div className={className} dangerouslySetInnerHTML={{ __html: svg }} />;
+});
 
 /**
  * Mermaid emits width="100%" plus a max-width style, which shrinks wide

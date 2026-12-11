@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Search, Inbox, Sparkles, Loader2 } from "lucide-react";
 import type { DocumentRecord, DocumentStatus, ClusterResult } from "@/types";
 import { UploadZone } from "@/components/UploadZone";
-import { DocumentTile } from "@/components/shelf/DocumentTile";
+import { DocumentTile, DocumentTileSkeleton } from "@/components/shelf/DocumentTile";
+import { GuideSection } from "@/components/shelf/GuideSection";
 import { cn } from "@/lib/utils";
 
 type StatusFilter = "all" | DocumentStatus;
@@ -20,7 +21,14 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
 ];
 
 export default function ShelfPage() {
-  const [documents, setDocuments] = useState<DocumentRecord[]>([]);
+  const [allDocuments, setDocuments] = useState<DocumentRecord[]>([]);
+  // The app's own guide has its own section at the bottom; everything else
+  // on this page (counts, filters, grouping) is about the user's documents.
+  const documents = useMemo(() => allDocuments.filter((d) => !d.isGuide), [allDocuments]);
+  const guideDocs = useMemo(
+    () => allDocuments.filter((d) => d.isGuide).sort((a, b) => guideOrder(a.name) - guideOrder(b.name) || a.name.localeCompare(b.name)),
+    [allDocuments]
+  );
   const [loaded, setLoaded] = useState(false);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
@@ -69,7 +77,7 @@ export default function ShelfPage() {
   // While anything is queued or processing in the background worker,
   // refresh every couple of seconds to show its progress; stop once all
   // documents have settled.
-  const hasPending = documents.some((d) => d.status === "queued" || d.status === "processing");
+  const hasPending = allDocuments.some((d) => d.status === "queued" || d.status === "processing");
   useEffect(() => {
     if (!hasPending) return;
     const timer = setInterval(loadDocuments, 2000);
@@ -201,7 +209,9 @@ export default function ShelfPage() {
         <div className="mb-6">
           <h1 className="font-serif italic text-3xl text-paper-100">The Shelf</h1>
           <p className="text-sm text-paper-400 mt-1">
-            {documents.length === 0
+            {!loaded ? (
+              <span className="inline-block h-3.5 w-40 rounded bg-ink-700 animate-pulse align-middle" aria-label="Loading" />
+            ) : documents.length === 0
               ? "Nothing here yet."
               : `${readyCount} of ${documents.length} document${
                   documents.length === 1 ? "" : "s"
@@ -301,6 +311,21 @@ export default function ShelfPage() {
           </div>
         )}
 
+        {!loaded && (
+          <div aria-busy="true" aria-label="Loading documents">
+            <div className="flex flex-wrap items-center gap-2 mb-6 animate-pulse" aria-hidden="true">
+              <div className="h-8 w-full sm:w-56 rounded-lg bg-ink-800 border border-ink-600" />
+              <div className="h-6 w-64 rounded-full bg-ink-800" />
+              <div className="h-8 w-28 rounded-lg bg-ink-800 border border-ink-600 sm:ml-auto" />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              {Array.from({ length: 8 }, (_, i) => (
+                <DocumentTileSkeleton key={i} />
+              ))}
+            </div>
+          </div>
+        )}
+
         {grouping && clustersError && (
           <p className="text-sm text-rust-400 border border-rust-500/30 bg-rust-500/10 rounded-lg px-4 py-3 mb-6">
             {clustersError}
@@ -311,8 +336,8 @@ export default function ShelfPage() {
           <div className="flex flex-col items-center justify-center text-center py-16">
             <Inbox size={28} className="text-paper-400 mb-3" />
             <p className="text-paper-400 max-w-sm leading-relaxed">
-              Nothing on the shelf yet. Upload a document above to start asking
-              questions about it.
+              Nothing of yours on the shelf yet. Upload a document above to start
+              asking questions about it.
             </p>
           </div>
         )}
@@ -389,7 +414,28 @@ export default function ShelfPage() {
             </button>
           </p>
         )}
+
+        {loaded && guideDocs.length > 0 && <GuideSection docs={guideDocs} onRetry={handleRetryDocument} />}
       </div>
     </main>
   );
 }
+
+/** Guides in the order they're meant to be read: the overview, then 1, 2, 3... */
+function guideOrder(name: string): number {
+  if (/:\s*Overview/i.test(name)) return -1;
+  return GUIDE_ORDER.findIndex((t) => name.includes(t)) + 1 || 99;
+}
+const GUIDE_ORDER = [
+  "Getting started",
+  "Chat",
+  "Agent mode",
+  "The Shelf and the reader",
+  "How search works",
+  "Integrations",
+  "Settings reference",
+  "Local models",
+  "Running and maintenance",
+  "Today's extract",
+  "Benchmarks",
+];

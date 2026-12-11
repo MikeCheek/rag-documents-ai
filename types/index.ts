@@ -115,6 +115,8 @@ export type DocumentRecord = {
   /** Key topics, comma-separated. */
   summaryTopics?: string | null;
   createdAt: string;
+  /** One of the app's own guides (lib/docs/guide.ts): can't be deleted or renamed. */
+  isGuide?: boolean;
 };
 
 export type ProviderUsage = {

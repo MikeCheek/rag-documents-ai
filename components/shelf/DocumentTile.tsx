@@ -85,8 +85,9 @@ export function DocumentTile({
   onRetry,
 }: {
   doc: DocumentRecord;
-  onDelete: (id: string) => void;
-  onRename: (id: string, name: string) => void;
+  /** Left out for the app's own guide, which can't be deleted or renamed. */
+  onDelete?: (id: string) => void;
+  onRename?: (id: string, name: string) => void;
   onRetry?: (id: string) => void;
 }) {
   const [deleting, setDeleting] = useState(false);
@@ -105,12 +106,16 @@ export function DocumentTile({
         <StatusBadge status={doc.status} />
       </div>
 
-      <InlineEditableText
-        value={doc.name}
-        onSave={(next) => onRename(doc.id, next)}
-        className="text-sm text-paper-200 leading-snug line-clamp-2 mb-2 block"
-        inputClassName="text-sm text-paper-200 w-full"
-      />
+      {onRename ? (
+        <InlineEditableText
+          value={doc.name}
+          onSave={(next) => onRename(doc.id, next)}
+          className="text-sm text-paper-200 leading-snug line-clamp-2 mb-2 block"
+          inputClassName="text-sm text-paper-200 w-full"
+        />
+      ) : (
+        <p className="text-sm text-paper-200 leading-snug line-clamp-2 mb-2">{doc.name}</p>
+      )}
 
       {doc.sourceUrl && (
         <a
@@ -167,19 +172,41 @@ export function DocumentTile({
               <RotateCcw size={13} />
             </button>
           )}
-          <button
-            onClick={async () => {
-              setDeleting(true);
-              await onDelete(doc.id);
-              setDeleting(false);
-            }}
-            disabled={deleting}
-            className="text-paper-400 hover:text-rust-400 transition-colors p-0.5 disabled:opacity-40"
-            aria-label={`Remove ${doc.name}`}
-          >
-            <Trash2 size={13} />
-          </button>
+          {onDelete && (
+            <button
+              onClick={async () => {
+                setDeleting(true);
+                await onDelete(doc.id);
+                setDeleting(false);
+              }}
+              disabled={deleting}
+              className="text-paper-400 hover:text-rust-400 transition-colors p-0.5 disabled:opacity-40"
+              aria-label={`Remove ${doc.name}`}
+            >
+              <Trash2 size={13} />
+            </button>
+          )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** A tile's shape while the Shelf loads. */
+export function DocumentTileSkeleton() {
+  return (
+    <div className="flex flex-col rounded-lg border border-ink-600 bg-ink-800 p-4 animate-pulse" aria-hidden="true">
+      <div className="flex items-start justify-between mb-3">
+        <div className="h-9 w-9 rounded-lg bg-ink-700" />
+        <div className="h-4 w-14 rounded-full bg-ink-700" />
+      </div>
+      <div className="h-3.5 w-4/5 rounded bg-ink-700 mb-2" />
+      <div className="h-3 w-full rounded bg-ink-700/70 mb-1.5" />
+      <div className="h-3 w-11/12 rounded bg-ink-700/70 mb-1.5" />
+      <div className="h-3 w-2/3 rounded bg-ink-700/70 mb-3" />
+      <div className="flex items-center justify-between pt-2.5 border-t border-ink-700/60">
+        <div className="h-2.5 w-8 rounded bg-ink-700" />
+        <div className="h-2.5 w-16 rounded bg-ink-700" />
       </div>
     </div>
   );

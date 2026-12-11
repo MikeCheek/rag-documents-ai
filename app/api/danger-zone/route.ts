@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { eq, notInArray } from "drizzle-orm";
+import { guideDocumentIds } from "@/lib/docs/guide";
 import {
   getDb,
   chatsTable,
@@ -47,9 +48,15 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: true, message: "All chats deleted." });
       }
       case "clear_documents": {
-        // Cascades to chunks referencing them.
-        await db.delete(documentsTable);
-        return NextResponse.json({ ok: true, message: "All documents deleted." });
+        // Cascades to chunks referencing them. The app's own guide stays.
+        const guide = [...(await guideDocumentIds())];
+        await db
+          .delete(documentsTable)
+          .where(guide.length ? notInArray(documentsTable.id, guide) : undefined);
+        return NextResponse.json({
+          ok: true,
+          message: guide.length ? "All your documents deleted (the app's guide stays)." : "All documents deleted.",
+        });
       }
       case "clear_usage_history": {
         await db.delete(apiCallsTable);

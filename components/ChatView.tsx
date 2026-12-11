@@ -1,5 +1,6 @@
 "use client";
 
+import { ConversationSkeleton } from "./Skeleton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowUp, BookOpen, Square } from "lucide-react";
@@ -538,7 +539,7 @@ export function ChatView({
         <div ref={scrollRef} onScroll={checkAway} className="flex-1 overflow-y-auto">
           {mode === "agent" && <AgentModelWarning />}
           {loadingHistory ? (
-            <p className="text-sm text-paper-400 py-16 text-center">Loading conversation...</p>
+            <ConversationSkeleton />
           ) : notFound && messages.length === 0 ? (
             <div className="py-16 text-center">
               <p className="font-serif text-xl text-paper-200 mb-2">This chat doesn&apos;t exist</p>

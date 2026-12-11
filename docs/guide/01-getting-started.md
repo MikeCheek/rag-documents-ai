@@ -73,7 +73,8 @@ The guides you are reading are loaded onto the Shelf automatically, as
 documents named "Reading Room guide: …". So you can ask the chat how any
 part of the app works, for example "How does the retrieval check decide?"
 or "How do I restore a backup?". They are kept up to date when the app is
-updated. If you delete one, it stays deleted.
+updated, and they sit in their own **App guide** section at the bottom of
+the Shelf, collapsed until you open it.
 
 ## Where things run
 

@@ -138,11 +138,12 @@ export function GlobalNavDrawer() {
 }
 
 function GlobalNavDrawerInner() {
-  const { chats, openChat, pinChat, renameChat, deleteChat } = useChats(null);
+  const { chats, chatsLoaded, openChat, pinChat, renameChat, deleteChat } = useChats(null);
   return (
     <NavDrawer>
       <ChatList
         chats={chats}
+        loading={!chatsLoaded}
         activeChatId={null}
         onSelect={(id) => openChat(id)}
         onNew={() => openChat(null)}

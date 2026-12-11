@@ -1,5 +1,6 @@
 "use client";
 
+import { CardGridSkeleton } from "@/components/Skeleton";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { RefreshCw } from "lucide-react";
@@ -157,7 +158,10 @@ export default function DashboardPage() {
         )}
 
         {loading && !data && (
-          <p className="text-sm text-paper-400 py-16 text-center">Loading the ledger...</p>
+          <div className="flex flex-col gap-8" aria-busy="true" aria-label="Loading the ledger">
+            <CardGridSkeleton cards={4} />
+            <CardGridSkeleton cards={4} tall />
+          </div>
         )}
       </div>
     </main>

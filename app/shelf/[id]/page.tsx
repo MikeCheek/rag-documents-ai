@@ -1,5 +1,6 @@
 "use client";
 
+import { SkeletonBar, TextSkeleton } from "@/components/Skeleton";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
@@ -167,8 +168,22 @@ export default function DocumentReaderPage({ params }: { params: { id: string } 
 
   if (loading) {
     return (
-      <main className="h-full flex items-center justify-center bg-ink-900 text-paper-400">
-        <Loader2 size={18} className="animate-spin mr-2" /> Opening document...
+      <main className="h-full flex flex-col bg-ink-900 overflow-hidden" aria-busy="true" aria-label="Opening document">
+        <div className="border-b border-ink-600 px-4 sm:px-6 py-3 sm:py-4">
+          <div className="max-w-[860px] mx-auto animate-pulse">
+            <Link
+              href="/shelf"
+              className="inline-flex items-center gap-1.5 text-xs text-paper-400 hover:text-paper-200 transition-colors mb-2 sm:mb-3"
+            >
+              <ArrowLeft size={13} /> The Shelf
+            </Link>
+            <SkeletonBar className="h-6 w-2/3 mb-2" />
+            <SkeletonBar className="h-3 w-48" />
+          </div>
+        </div>
+        <div className="max-w-[760px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+          <TextSkeleton lines={18} />
+        </div>
       </main>
     );
   }

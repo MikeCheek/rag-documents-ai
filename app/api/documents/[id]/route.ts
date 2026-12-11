@@ -1,12 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
+import { guideDocumentIds } from "@/lib/docs/guide";
 import { eq } from "drizzle-orm";
 import { getDb, documentsTable } from "@/db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const guideLocked = () =>
+  NextResponse.json({ error: "This is part of the app's guide, which always stays on the Shelf." }, { status: 403 });
+
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   try {
+    if ((await guideDocumentIds()).has(params.id)) return guideLocked();
     const body = await req.json();
     const name = typeof body?.name === "string" ? body.name.trim() : "";
     if (!name) {
@@ -35,6 +40,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
 export async function DELETE(_req: NextRequest, { params }: { params: { id: string } }) {
   try {
+    if ((await guideDocumentIds()).has(params.id)) return guideLocked();
     const db = getDb();
     await db.delete(documentsTable).where(eq(documentsTable.id, params.id));
     return NextResponse.json({ ok: true });

@@ -12,6 +12,7 @@ import type { ChatSummary } from "@/types";
 export function useChats(activeChatId: string | null) {
   const router = useRouter();
   const [chats, setChats] = useState<ChatSummary[]>([]);
+  const [chatsLoaded, setChatsLoaded] = useState(false);
 
   const loadChats = useCallback(async () => {
     try {
@@ -20,6 +21,8 @@ export function useChats(activeChatId: string | null) {
       setChats(json.chats ?? []);
     } catch {
       // best-effort
+    } finally {
+      setChatsLoaded(true);
     }
   }, []);
 
@@ -57,5 +60,5 @@ export function useChats(activeChatId: string | null) {
     await fetch(`/api/chats/${id}`, { method: "DELETE" }).catch(() => {});
   }
 
-  return { chats, setChats, loadChats, openChat, pinChat, renameChat, deleteChat };
+  return { chats, chatsLoaded, setChats, loadChats, openChat, pinChat, renameChat, deleteChat };
 }
