@@ -110,3 +110,12 @@ export function getCohere(): CohereClient | null {
   _cohere = new CohereClient({ token });
   return _cohere;
 }
+
+/**
+ * Request options for model calls made by the background worker. The
+ * client's defaults (a 10-minute timeout, 2 retries) let one frozen local
+ * model hold the worker, and every job behind it, for half an hour. With
+ * these, the call fails after 5 minutes as "model unavailable" and the
+ * job waits while others run.
+ */
+export const BACKGROUND_CALL = { timeout: 5 * 60_000, maxRetries: 0 } as const;

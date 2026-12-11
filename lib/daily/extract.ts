@@ -9,7 +9,7 @@
 
 import { and, eq, gte, sql } from "drizzle-orm";
 import { getDb, dailyExtractsTable, documentsTable, settingsTable } from "@/db";
-import { getLlmClient } from "@/lib/rag/clients";
+import { getLlmClient, BACKGROUND_CALL } from "@/lib/rag/clients";
 import { getSettings } from "@/lib/rag/settings";
 import { openrouterLimiter } from "@/lib/rag/rate-limiter";
 import { logApiCall } from "@/lib/rag/usage";
@@ -286,7 +286,7 @@ async function explain(candidate: Candidate, passage: string) {
         content: `Document: ${candidate.documentName}${candidate.section ? `\nSection: ${candidate.section}` : ""}\n\nPassage:\n${passage}`,
       },
     ],
-  });
+  }, BACKGROUND_CALL);
   logApiCall(settings.localLlm ? "local" : "openrouter", "daily_extract", { tokensUsed: response.usage?.total_tokens });
   const parsed = parseExtractReply(response.choices[0]?.message?.content ?? "");
   if (!parsed) throw new Error("The model's reply had no explanation.");

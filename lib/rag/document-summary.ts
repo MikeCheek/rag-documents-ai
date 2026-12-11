@@ -11,7 +11,7 @@
 
 import { asc, eq } from "drizzle-orm";
 import { getDb, chunksTable, documentsTable } from "@/db";
-import { getLlmClient } from "./clients";
+import { getLlmClient, BACKGROUND_CALL } from "./clients";
 import { getSettings } from "./settings";
 import { contextLimitsFor } from "./context-budget";
 import { rebuildSegments } from "./document-text";
@@ -136,7 +136,7 @@ export async function summarizeDocument(documentId: string): Promise<void> {
       { role: "system", content: PROMPT },
       { role: "user", content: `Document file name: ${doc.name}\n\n${sample}` },
     ],
-  });
+  }, BACKGROUND_CALL);
   logApiCall(settings.localLlm ? "local" : "openrouter", "summary", { tokensUsed: response.usage?.total_tokens });
 
   const reply = response.choices[0]?.message?.content ?? "";

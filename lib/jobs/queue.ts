@@ -68,7 +68,9 @@ export async function claimNextJob(): Promise<Job | null> {
       where (status = 'queued'
              and (attempts = 0 or updated_at <= now() - make_interval(secs => attempts * ${retryDelaySeconds()})))
          or (status = 'running' and locked_at < now() - make_interval(mins => ${STALE_LOCK_MINUTES}))
-      order by id
+      -- New uploads first: someone is waiting on them, while summaries,
+      -- re-splits and re-embeds are background extras.
+      order by (type = 'ingest') desc, id
       for update skip locked
       limit 1
     )
