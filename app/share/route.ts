@@ -15,8 +15,10 @@ export const maxDuration = 120;
  * Shelf opens, where the new documents show their progress.
  */
 export async function POST(req: NextRequest) {
+  // A relative address: behind Docker and Tailscale, req.url's host is the
+  // container's own (0.0.0.0), not the one the phone used.
   const back = (params: Record<string, string>) =>
-    NextResponse.redirect(new URL(`/shelf?${new URLSearchParams(params)}`, req.url), 303);
+    new NextResponse(null, { status: 303, headers: { Location: `/shelf?${new URLSearchParams(params)}` } });
 
   let form: FormData;
   try {
