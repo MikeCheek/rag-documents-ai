@@ -1,0 +1,107 @@
+# Local models
+
+The Reading Room can write answers with a language model running on your
+own computer instead of OpenRouter. Then nothing leaves your machine and
+there are no API limits; the trade-off is speed and answer quality, which
+depend on your hardware and the model.
+
+## Connecting one
+
+1. Start a model server that speaks the OpenAI chat-completions API with
+   streaming: Local AI Lab, llama.cpp's `llama-server`, LM Studio, vLLM and
+   others do.
+2. In **Method → General → Model**, choose **Local (OpenAI-compatible)**.
+3. Enter the **API base URL**:
+   - `http://localhost:<port>/v1` when the app and the model run directly
+     on your computer;
+   - `http://host.docker.internal:<port>/v1` when the app runs in Docker
+     and the model server on the same computer (inside a container,
+     `localhost` is the container itself).
+4. Enter the exact **model ID** the server expects, and press **Test
+   connection**: it checks that the server streams a reply.
+5. If the server needs a key, set `LOCAL_LLM_API_KEY` in `.env.local`.
+
+**Agent mode** also needs the server to support tool calls, and a model
+whose chat template supports tools (Qwen 2.5/3, Llama 3.1+ and others).
+Recent llama.cpp versions use the model's chat template by default; older
+ones need the `--jinja` flag.
+
+## Context size
+
+A local model usually has a much smaller context window (how much text it
+reads at once) than hosted models, often 8K to 16K tokens. The app sizes
+every request to fit:
+
+- **It asks the server for the real size**, in this order: Local AI Lab's
+  `/api/status`, llama.cpp's `/props`, then `/v1/models` (vLLM, LM Studio).
+  It asks again every minute, so switching models is picked up. If nothing
+  answers, it assumes 8,192 tokens.
+- **RAG mode**: retrieved passages fit what's left after the instructions,
+  the conversation and room for the answer. If needed, the neighboring text
+  around passages is dropped first, then the lowest-ranked passages.
+- **Agent mode**: each tool result is capped in proportion to the window.
+  Before each round, the oldest tool results are replaced by a short note
+  if the request wouldn't fit; if it still wouldn't, the agent must answer
+  with what it has.
+- **If the server still refuses** a request as too long, the app reads the
+  limit from the error, remembers it, and says so: send the question again
+  and older messages are compacted to fit.
+
+About 2,500 tokens of every Agent request are instructions and tool
+descriptions, so with an 8K window the agent has little room. Deep research
+reads fewer pages and leans on shortened results. RAG and short agent
+questions are fine at 8K; for agent and research work, 12K or more is
+better.
+
+## Reasoning models
+
+Models such as Qwen3 and DeepSeek R1 think before answering. Their
+reasoning arrives in one of two formats, a separate `reasoning_content`
+field or `<think>…</think>` tags in the text, and the app reads both: it
+shows the reasoning in the **Thinking** panel and keeps it out of the
+answer. **Deep thinking** then uses the model's own reasoning instead of a
+separate review call.
+
+Qwen3 reasons before every answer by default, which makes answers slower
+to start. Adding `/no_think` to a message turns it off for that message.
+
+## Background work with a local model
+
+Summaries and Today's extract also use the model. If the model is stopped,
+restarting or overloaded, that work waits and is retried 30 seconds later,
+without counting as a failure. So you can stop the model any time; the
+waiting work continues once it's back.
+
+## Local AI Lab
+
+Local AI Lab is a separate app that runs llama.cpp models in Docker, on
+port 3500, and exposes them at `/v1`. To use it with the Reading Room in
+Docker:
+
+- Keep the Lab's port published on `127.0.0.1:3500`.
+- Include `host.docker.internal` in the Lab container's `ALLOWED_HOSTS`,
+  alongside `localhost,127.0.0.1`, and recreate the Lab container after
+  changing it.
+- Start a language model in the Lab, then use
+  `http://host.docker.internal:3500/v1` in the Reading Room.
+
+The Lab can also start the model on its own when a request arrives while
+it's stopped ("start on request"), using the last settings that loaded.
+The first answer then waits for the model to load, from about a minute to
+a few minutes.
+
+### Speed and GPU memory
+
+Speed depends mostly on how much of the model fits on the GPU (the "GPU
+layers" setting). Measured with Qwen3 8B on a 6 GB GPU:
+
+| GPU layers | GPU memory | Writing speed |
+|---|---|---|
+| 28 | 4.4 GB | 3–9 tokens/s |
+| 32 | 4.9 GB | 13–15 tokens/s |
+| 36 | 5.5 GB | about 20 tokens/s |
+| All (37) | 5.6 GB | about 30 tokens/s |
+
+The fuller the GPU, the faster, but with almost no memory left, other
+programs using the GPU can make the model crash with a CUDA error. The Lab
+restarts it automatically; if crashes keep happening, use fewer layers.

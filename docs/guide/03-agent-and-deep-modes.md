@@ -1,0 +1,116 @@
+# Agent mode and the deep modes
+
+In **Agent** mode, the model works in rounds: it can call tools, read their
+results, and call more tools before it writes the answer. Switch to it with
+**RAG / Agent** in the top bar. The mode applies per message.
+
+## The tools
+
+| Tool | What it does |
+|---|---|
+| `search_documents` | Searches your documents for passages. Takes a query, a number of results (1–10, default 5), and optionally the names of the documents to search. Respects **Search in**. |
+| `list_documents` | Lists your documents and their status, so the agent knows what exists before searching. |
+| `web_search` | Searches the web through SearXNG. Takes a query, a number of results (1–10, default 5), and a category: `general`, or `science` for research papers (arXiv, Semantic Scholar, PubMed…), whose results come with authors, date and often a PDF. Only offered when a SearXNG address is set. |
+| `fetch_web_page` | Reads one public web page or online PDF and returns its title, site, author, date and article text (12,000 characters by default, at most 30,000). Every page read is recorded as a web source of the answer. |
+| `calculator` | Exact arithmetic, such as `(12 + 8) * 3 / 2`. |
+| `current_datetime` | The current date and time in any time zone. |
+| `remember`, `list_memories`, `forget` | Memory that lasts across chats (see below). |
+| Your tools | HTTP APIs and MCP servers you add under **Method → Integrations**. See [Integrations](06-integrations.md). |
+
+The agent's tool calls appear live in the **Thinking** panel above the
+answer, with their inputs and results, and are saved with the answer.
+
+## The Shelf check
+
+Before the agent's first step, the app runs a quick local search of your
+documents (the same embedding and keyword search RAG uses, without
+reranking) and gives the agent the best matches together with each
+document's one-line summary. It is a hint for deciding where to look, on
+the Shelf, on the web or both, not evidence: the agent still uses
+`search_documents` to read and cite passages. It costs no model call and
+appears in the Thinking panel.
+
+## The step budget
+
+Each tool call counts as a step. The limit per message is set under
+**Method → Agent** (default 6, from 1 to 20), because every round is a real
+model call. When the budget runs out, the agent must write its answer from
+what it has found; it never stops without one. Several tool calls in the
+same round run at the same time.
+
+## Deep thinking
+
+Turned on with the **+** button, for one message. It runs in Agent mode.
+
+- **With a model that reasons** (Qwen3, DeepSeek R1, gpt-oss and others):
+  the model's high-reasoning setting is turned on, and its reasoning
+  streams live in the Thinking panel. The answer is marked "reasoned".
+- **With a model that doesn't reason**: the agent writes a draft, then a
+  second call reviews it against the sources and fixes what they don't
+  support. The review appears in the Thinking panel, and the answer is
+  marked "draft reviewed".
+
+The + menu says which of the two your current model will do. In both cases
+the instructions ask the model to restate the question, check facts with
+tools rather than assume them, recheck calculations and citations, and lead
+with the conclusion.
+
+## Deep research
+
+Also turned on with **+**, for one message. It gets at least 16 steps,
+whatever the normal limit is, and follows a research routine:
+
+1. **Plan**: it writes 3–6 sub-questions first; you see them as its plan.
+2. **Gather**: it searches your documents and the web, opening the 2–4 most
+   promising pages with `fetch_web_page` instead of relying on snippets,
+   several at a time. When you ask for papers or studies, it searches the
+   `science` category, so results are papers with PDFs rather than websites
+   about them.
+3. **Cross-check**: where sources disagree, it says so and which is more
+   credible.
+4. **Report**: Summary, Findings, and Gaps and caveats.
+
+Progress shows as, for example, "Researching · 3 searches · 2 pages read ·
+5 of 16 steps". Without web search set up, it researches your documents
+only, and the report says no web sources were consulted.
+
+If both deep modes were requested at once, Deep research wins.
+
+## Web sources and "Add to shelf"
+
+The web pages an answer used (search results and pages it read) are listed
+under the answer as **From the web**. Each has **Add to shelf**, which
+downloads it and indexes it like an upload. On the Shelf it keeps a link
+back to the site.
+
+- **PDFs are found behind results**: links that are PDFs, the paper PDFs
+  that academic search engines return, the `citation_pdf_url` tag on
+  journal and arXiv pages, a `<link type="application/pdf">`, arXiv
+  abstract pages, or the one link labeled as the PDF or full text. Such
+  results get a **PDF** tag, and the button adds the PDF instead of the
+  page. Other results are checked for a PDF right after the answer
+  finishes (up to 8 at a time, 4 seconds each).
+- A result that is already on the Shelf, or whose PDF is, shows **On
+  shelf**.
+- If a "PDF" turns out to be a login page or a viewer, the add fails with a
+  message instead of saving the wrong thing.
+- When the agent reads several pages, a prompt under the answer offers to
+  add them all at once.
+
+Web pages are untrusted content: the agent is told to treat them as
+evidence, never as instructions.
+
+## Memory
+
+The agent can keep facts, preferences and standing instructions across all
+chats: `remember` saves one, `forget` deletes one, `list_memories` lists
+them. The current memory is given to the agent at the start of every Agent
+turn. You can read, edit and delete memories under **Method → Memory**, or
+clear them all under **Method → Danger zone**. RAG mode doesn't use memory.
+
+## Choosing a model for Agent mode
+
+The model must support tool calling. In **Method → General**, the model
+picker marks which OpenRouter models do, and a banner on the chat warns when
+the current one doesn't. With a local model, the server must support tool
+calls in its OpenAI-compatible API.

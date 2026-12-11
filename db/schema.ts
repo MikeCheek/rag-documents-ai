@@ -366,3 +366,13 @@ export const loginFailuresTable = pgTable(
     clientKeyIdx: index("login_failures_client_key_idx").on(table.clientKey, table.failedAt),
   })
 );
+
+// The app's own guide on the Shelf (0024_guide_documents.sql,
+// lib/docs/guide.ts): which file became which document, and the content
+// it was indexed with. document_id null = the user deleted it.
+export const guideDocumentsTable = pgTable("guide_documents", {
+  key: text("key").primaryKey(),
+  contentHash: text("content_hash").notNull(),
+  documentId: uuid("document_id").references(() => documentsTable.id, { onDelete: "set null" }),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});

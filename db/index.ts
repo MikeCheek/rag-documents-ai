@@ -17,6 +17,7 @@ import {
   apiConnectionsTable,
   mcpServersTable,
   dailyExtractsTable,
+  guideDocumentsTable,
 } from "./schema";
 
 const schema = {
@@ -36,6 +37,7 @@ const schema = {
   apiConnections: apiConnectionsTable,
   mcpServers: mcpServersTable,
   dailyExtracts: dailyExtractsTable,
+  guideDocuments: guideDocumentsTable,
 };
 
 let _db: ReturnType<typeof drizzle<typeof schema>> | null = null;
@@ -75,4 +77,5 @@ export {
   apiConnectionsTable,
   mcpServersTable,
   dailyExtractsTable,
+  guideDocumentsTable,
 };

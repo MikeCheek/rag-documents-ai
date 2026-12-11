@@ -21,6 +21,8 @@ server, such as llama.cpp, LM Studio or Local AI Lab).
 ## Contents
 
 - [Features](#features)
+- [Guides](#guides)
+- [Benchmarks](#benchmarks)
 - [Quick start with Docker](#quick-start-with-docker)
 - [Running without Docker](#running-without-docker)
 - [Configuration](#configuration)
@@ -246,6 +248,64 @@ screen with its own icon. To reach it away from home without opening it to
 the internet, use a private network such as [Tailscale](https://tailscale.com)
 (`tailscale serve 3880` gives it an HTTPS address only your devices see).
 
+## Guides
+
+The README is the overview. Each part of the app has its own guide in
+[docs/guide](docs/guide), with the details this page leaves out:
+
+| Guide | What it covers |
+|---|---|
+| [Getting started](docs/guide/01-getting-started.md) | A tour of the pages, your first question, RAG vs Agent |
+| [Chat](docs/guide/02-chat.md) | Asking questions, citations, the checks on answers, long chats, voice |
+| [Agent mode and deep modes](docs/guide/03-agent-and-deep-modes.md) | Tools, Deep thinking, Deep research, web sources, memory |
+| [The Shelf and the reader](docs/guide/04-shelf-and-reader.md) | Uploading, indexing, summaries, reading documents, adding from the web |
+| [How search works](docs/guide/05-how-search-works.md) | Passages, embeddings, hybrid search, reranking, the retrieval check |
+| [Integrations](docs/guide/06-integrations.md) | Your own APIs, OpenAPI import, custom tools, MCP servers |
+| [Settings reference](docs/guide/07-settings.md) | Every option on the Method page, and every environment variable |
+| [Local models](docs/guide/08-local-models.md) | Running the language model on your own computer, Local AI Lab |
+| [Running and maintenance](docs/guide/09-running-and-maintenance.md) | Docker, backups, updates, phone access, troubleshooting |
+| [Today's extract, the Constellation and the Ledger](docs/guide/10-other-pages.md) | The daily passage, the 3D map, usage and timing |
+| [Benchmarks](docs/guide/11-benchmarks.md) | Every quality and speed measurement, and the machine it ran on |
+
+**The guides are on your Shelf too.** When the app starts, it adds this
+README and every guide as documents named "Reading Room guide: …", so you
+can ask the chat how any part of the app works. They're indexed like an
+upload, and updated whenever the app is updated with changed guides.
+Delete one and it stays deleted; set `APP_GUIDE_ON_SHELF=0` to turn the
+whole thing off. They're left out of Today's extract and of exports.
+
+## Benchmarks
+
+Measured on an ASUS Vivobook 16X laptop: **Intel Core i7-12650H** (10 cores,
+16 threads), 16 GB RAM, **NVIDIA RTX 4050 Laptop GPU with 6 GB**, Windows 11
+with Docker Desktop (WSL 2). The library was 32 documents, about 7,000
+passages. The full results, method and caveats are in
+[the benchmarks guide](docs/guide/11-benchmarks.md).
+
+**Retrieval** (40 questions generated from the documents; "first" means the
+right document ranked first, "top 5" means among the passages the model sees):
+
+| Embedding model | Passage size | First | Top 5 | MRR |
+|---|---|---|---|---|
+| **e5-small (default)** | **180 words** | **78%** | 90% | 0.81 |
+| e5-small | 350 words | 70% | 93% | 0.79 |
+| e5-base | 180 words | 75% | 90% | 0.81 |
+| e5-base | 300 words | 80% | 90% | 0.84 |
+
+On the live library, with the app's full search (24 candidates), the right
+document is first for 70% of questions and in the top 5 for 88%. The
+retrieval check let through 37 of 40 answerable questions and flagged 3 of
+4 unanswerable ones.
+
+**Local model speed** (Qwen3 8B, Q4_K_M, 12K context, a 2,800-token prompt):
+
+| GPU layers | GPU memory | Reading the prompt | Writing the answer |
+|---|---|---|---|
+| 28 | 4.4 GB | 712 tokens/s | 3–9 tokens/s |
+| 32 | 4.9 GB | 923 tokens/s | 13–15 tokens/s |
+| 36 | 5.5 GB | 1,178 tokens/s | 20 tokens/s |
+| All (37) | 5.6 GB | 1,218 tokens/s | 29–30 tokens/s |
+
 ## Quick start with Docker
 
 You only need [Docker](https://www.docker.com/products/docker-desktop/). This
@@ -311,6 +371,7 @@ Set these in `.env.local` (see `.env.example`):
 | `LOCAL_LLM_API_KEY` | if your local server requires a key | Bearer token for the local OpenAI-compatible endpoint |
 | `COHERE_API_KEY` | | Cohere reranking. Without it, free local BM25 reranking is used |
 | `PASSAGE_CONTEXT` | `off` | `title` or `summary`: embed each passage with its document's name (and summary). Measured worse with the default embedding model, so off |
+| `APP_GUIDE_ON_SHELF` | on | `0` to stop adding this README and the guides to the Shelf |
 | `RERANKER_MODEL` | `Xenova/bge-reranker-base` | Model for "Local model" reranking (any ONNX cross-encoder, e.g. the smaller, English-only `Xenova/ms-marco-MiniLM-L-6-v2`) |
 | `SEARXNG_BASE_URL` | | Enables the agent's web search |
 | `APP_PASSWORD`, `APP_USERNAME` | **anywhere but your own computer** | Requires signing in (username defaults to `admin`) |

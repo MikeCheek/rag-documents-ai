@@ -38,6 +38,9 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/.next ./.next
 # Static files served as-is (the app icons for "Add to Home screen").
 COPY --from=build /app/public ./public
+# The app's own guide, added to the Shelf on start (lib/docs/guide.ts).
+COPY --from=build /app/README.md ./README.md
+COPY --from=build /app/docs/guide ./docs/guide
 COPY --from=build /app/db/migrations ./db/migrations
 COPY --from=build /app/scripts/migrate.mjs ./scripts/migrate.mjs
 COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

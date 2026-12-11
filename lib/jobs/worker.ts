@@ -23,6 +23,7 @@ import { DEFAULT_CHUNK_WORDS } from "@/lib/rag/chunk";
 import { TEXT_VERSION } from "@/lib/rag/rechunk";
 import { tidySummary } from "@/lib/rag/document-summary";
 import { prepareIfMorning } from "@/lib/daily/extract";
+import { syncGuideDocuments } from "@/lib/docs/guide";
 import { passageContextMode } from "@/lib/rag/passage-context";
 
 // The background worker: one loop per server process, started from
@@ -228,6 +229,11 @@ export function startWorker() {
         if (!reconciled) {
           await reconcileDocuments();
           reconciled = true;
+          // The app's own guide (docs/guide) on the Shelf. A failure here
+          // only means the guide isn't refreshed this start.
+          await syncGuideDocuments().catch((err) =>
+            console.error("App guide on the Shelf: sync failed:", describeError(err))
+          );
         }
         // The daily extract (lib/daily/extract.ts), from the morning on;
         // it runs alongside the queue, not as a job.

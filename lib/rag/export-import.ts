@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { currentEmbeddingModel, LEGACY_EMBEDDING_MODEL } from "./embeddings";
 import { enqueueJob } from "@/lib/jobs/queue";
+import { guideDocumentIds } from "@/lib/docs/guide";
 import {
   getDb,
   documentsTable,
@@ -91,7 +92,7 @@ export async function exportAllData(options: { includeFiles?: boolean } = {}): P
   const db = getDb();
   const includeFiles = options.includeFiles ?? true;
 
-  const [documents, allChunks, files, chats, allMessages, agentMemories, agentTools, settingsRows] =
+  const [allDocuments, allChunks, files, chats, allMessages, agentMemories, agentTools, settingsRows] =
     await Promise.all([
       db.select().from(documentsTable),
       db.select().from(chunksTable),
@@ -102,6 +103,11 @@ export async function exportAllData(options: { includeFiles?: boolean } = {}): P
       db.select().from(agentToolsTable),
       db.select().from(settingsTable),
     ]);
+
+  // The app's own guide is re-added by every install from docs/guide,
+  // so exporting it would only duplicate it on import.
+  const guideIds = await guideDocumentIds();
+  const documents = allDocuments.filter((d) => !guideIds.has(d.id));
 
   const chunksByDoc = new Map<string, typeof allChunks>();
   for (const chunk of allChunks) {

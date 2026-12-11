@@ -1,0 +1,115 @@
+# The Shelf and the reader
+
+The **Shelf** holds your documents. Everything the chat answers from comes
+from here.
+
+## Uploading
+
+- Drop files on the upload area, or click **Choose files**. Several at once
+  is fine.
+- **Formats**: PDF, Word (DOCX), plain text (TXT), Markdown (MD) and CSV.
+- **Size**: up to 25 MB per file by default (`MAX_UPLOAD_MB` changes it).
+- During the upload only the text is read from the file, which takes
+  seconds. Everything else happens in the background (below), so you can
+  leave the page.
+- A file with no text and no scanned pages fails right away with "No
+  extractable text was found in this file."
+
+## What happens in the background
+
+A background worker processes documents through a job queue stored in the
+database, so work survives restarts and a closed browser:
+
+1. **OCR**, for scanned PDFs: only pages with almost no text layer (under 20
+   characters) are recognized, with Tesseract, offline. Languages come from
+   `OCR_LANGUAGES` (default English and Italian).
+2. **Cleanup**: words the PDF hyphenated across line breaks ("sam- pling")
+   are rejoined, using the document's own vocabulary, so search sees the
+   whole word. Real hyphens ("first- and second-order", "pre-training") are
+   kept.
+3. **Language detection**, used for keyword search (word stemming) and for
+   the summary.
+4. **Splitting** into passages of about 180 words, cut at sentence
+   boundaries, with about 30 words repeated between neighbors. Tables in
+   PDFs are kept as rows of cells, and a passage records the section heading
+   it falls under when the document has recognizable headings.
+5. **Embedding** each passage locally with `multilingual-e5-small`, so it
+   can be found by meaning, in any language.
+6. **Summary**: one model call writes a 2–3 sentence summary and up to 8
+   topics, from a sample of the document.
+
+The tile shows the stage and a progress bar, then **ready**. A failed job
+is retried automatically up to 3 times; after that the document shows
+**failed** with the reason and a **Retry** button. A job that stopped
+mid-way (for example during a restart) is picked up again after 15 minutes.
+
+The details of passages, embeddings and search are in
+[How search works](05-how-search-works.md).
+
+### Summaries
+
+Summaries appear on the tiles and at the top of the reader. They let the
+agent's Shelf check and questions like "what do my documents cover?" see
+every document, not only the passages that happened to match.
+
+- If the language model is unavailable (stopped, restarting or overloaded),
+  the summary waits and is retried 30 seconds later, without counting as a
+  failure. Other errors are retried a day later.
+- With a local model, a summary takes from a few seconds to a few minutes
+  per document.
+
+### Re-processing when the app changes
+
+When the app changes how documents are prepared (the passage size, the
+text cleanup or the embedding model), existing documents are processed
+again in the background. They stay searchable throughout: each switches to
+its new passages all at once. The top bar shows, for example, "Re-splitting
+12 documents".
+
+## Finding and organizing documents
+
+- **Filter by name**, and by status: All, Ready, Queued, Processing,
+  Failed.
+- **Sort**: newest first, and other orders.
+- **Group similar** clusters documents by content, with no categories to
+  set up. Documents are grouped when their average meaning is clearly
+  closer than usual for your Shelf.
+- **Rename** a document by double-clicking its name.
+- **Delete** removes the document, its passages and its stored file.
+
+## The reader
+
+Click a document's icon (or the book icon on its tile) to read it in the
+app, at `/shelf/<id>`.
+
+- **Text view**, for every document: the text rebuilt from its stored
+  passages, with the repeated overlaps removed, words split by line-break
+  hyphens rejoined, and "Page N" markers for PDFs.
+- **Find in document** highlights every match and counts them ("3/12");
+  Enter or the arrows move between matches.
+- **PDF view** and **Download**, for files uploaded since original files
+  are kept. Word files can't be shown in a browser, so they open as text,
+  with a note to download them for their formatting.
+- **Older documents**, uploaded before original files were kept, have only
+  their text: they open in the text view with a note saying so.
+- **Web pages** added from a chat show a link back to their site.
+- On a phone, the summary and topics fold behind **Show summary** so the
+  text starts on the first screen.
+
+From a chat answer, **Read in document** in the Sources panel opens the
+reader scrolled to the cited passage, highlighted. These links include a
+few words of the passage, so they still find the right spot after a
+document has been re-split.
+
+## Adding from the web
+
+Web pages and PDFs found by the agent can be added with **Add to shelf**
+under an answer. They go through the same processing as an upload. See
+[Agent mode and deep modes](03-agent-and-deep-modes.md#web-sources-and-add-to-shelf).
+
+## The app's own guide
+
+Documents named "Reading Room guide: …" are these guides, loaded
+automatically so you can ask the chat about the app. They are refreshed
+when the app is updated. Deleting one removes it for good. They are not
+used for Today's extract.

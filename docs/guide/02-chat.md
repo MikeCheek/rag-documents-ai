@@ -1,0 +1,133 @@
+# Chat
+
+The Chat page is where you ask questions. Past chats are listed on the left
+(in the menu on a phone); each chat has its own address, `/chat/<id>`, so
+refreshing, the back button and links all work.
+
+## Sending a question
+
+- Type in the prompt box and press **Enter**. **Shift+Enter** adds a new
+  line. The box grows as you type.
+- **Search in** (above the box, when you have two or more documents)
+  limits the question to the documents you pick. The choice stays for the
+  next questions until you clear it, and reopening the chat restores the
+  last one used. The question bubble shows
+  which documents it was limited to.
+- The **+** button opens the deep modes (see
+  [Agent mode and deep modes](03-agent-and-deep-modes.md)). When one is on,
+  a tag next to "Search in" says so.
+- The **microphone** dictates with Whisper, a speech-recognition model
+  that runs in your browser, offline. Pick its size and language under
+  **Method → Voice**.
+- While an answer is being written, the send button becomes **Stop**.
+
+## Following an answer
+
+While a RAG answer is prepared, a progress line shows its steps: *Reading
+question*, *Searching the shelf*, *Ranking passages*, *Checking passages*,
+*Writing answer*. If the app has to wait for a provider's rate limit, it
+says how long.
+
+The chat does not scroll along while an answer streams, so you can read
+earlier messages. A **Jump to latest** button appears when you are scrolled
+up; it reads **Answer in progress** while the answer is still being
+written.
+
+Each answer is labeled with its mode (RAG or Agent), the number of model
+calls and the time taken.
+
+## Citations and the Sources panel
+
+Answers cite passages as `[1]`, `[2]`… Click a number to open the
+**Sources** panel at that passage: its document, page (for PDFs), section
+when known, the passage text and a relevance bar. **Read in document**
+opens the reader scrolled to that passage, highlighted.
+
+Sources are listed in order of relevance, and the panel says how they were
+ranked: by Cohere, by a local model, by keyword overlap (BM25), or by
+similarity alone.
+
+## Checks on every RAG answer
+
+### The retrieval check (before answering)
+
+Before writing, the app checks whether the passages it found actually
+contain the answer. The verdict is **yes**, **partly** or **no**:
+
+- It decides from the reranking scores when they are clear, at no cost.
+  Only when the scores are borderline does it ask the model, in one short
+  call, whether the passages answer the question and what's missing.
+- On **no**, it searches once more with the question reworded.
+- If the passages still fall short, the answer is told what's missing and
+  says what your documents don't cover instead of filling the gap. A note
+  under the answer says so, for example "Your documents only partly cover
+  this question: missing the 2024 figures".
+
+How the scores are judged is explained in
+[How search works](05-how-search-works.md#the-retrieval-check).
+
+### The citation check (after answering)
+
+After the answer is written, each sentence with a citation is compared with
+the passages it cites. It flags, under the answer:
+
+- a citation number that points to no source;
+- a figure in the sentence (two or more digits, decimals, percentages)
+  that appears in none of its cited passages, the most common way an answer
+  drifts from its sources;
+- a sentence that shares almost no content words with its cited passages.
+  This one is skipped when the answer and the passages are in different
+  languages, since a translation shares few words.
+
+The check is local and conservative: it points at things worth a second
+look, it doesn't prove an answer wrong.
+
+## Rich answers
+
+Besides Markdown (headings, lists, tables, code), answers can contain:
+
+- **Callouts** for a caveat or key point (note, tip, important, warning,
+  caution).
+- **Charts**: bar, horizontal bar and line charts, and "stats" cards for
+  one to four headline numbers. Only numbers from the sources are charted.
+- **Diagrams** drawn with Mermaid: flowcharts, sequence diagrams,
+  timelines and mind maps.
+- **Math and chemistry** notation, rendered with KaTeX.
+
+The model is told to use these only when they help.
+
+## Editing, copying, versions
+
+- **Copy** copies a message's text.
+- **Edit** your last message (pencil on hover, or tap on a phone) to send a
+  corrected version. The earlier versions, with their answers, stay
+  browsable with the arrows next to the message.
+- **Read aloud** speaks an answer with one of your browser's voices.
+
+## Long chats: the context gauge and compaction
+
+A model can only read a limited amount of text at once (its context
+window). The ring under the prompt box shows how much of it the
+conversation uses. Click it to see the numbers, including the real prompt
+size of the last request.
+
+When the next question wouldn't fit, the app **compacts** the chat first:
+older messages are folded into a running summary, and from then on the
+model receives the summary plus the most recent messages (at least the last
+exchange). The full history stays on screen and in the database; only what
+the model is sent changes. **Compact now**, in the gauge's panel, does it
+on demand.
+
+## Managing chats
+
+- **New chat**: the button at the top of the chat list, or the pencil icon
+  in the phone's top bar.
+- **Rename**: double-click a chat's title in the list.
+- **Pin** keeps a chat at the top. **Delete** asks for confirmation. On a
+  phone, these are behind the **⋯** button next to each chat.
+- To delete all chats at once: **Method → Danger zone**.
+
+## Today's extract
+
+The new-chat screen shows one passage from your Shelf each day, explained.
+See [Today's extract, the Constellation and the Ledger](10-other-pages.md).

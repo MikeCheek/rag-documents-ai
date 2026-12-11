@@ -15,6 +15,7 @@ import { openrouterLimiter } from "@/lib/rag/rate-limiter";
 import { logApiCall } from "@/lib/rag/usage";
 import { stripThink } from "@/lib/rag/think";
 import { joinHyphenated } from "@/lib/rag/document-text";
+import { guideDocumentIds } from "@/lib/docs/guide";
 
 /** Hour of the day, in the user's time zone, from which it's prepared. */
 export const PREPARE_FROM_HOUR = 6;
@@ -185,10 +186,14 @@ async function pickPassage(): Promise<Candidate | null> {
         .where(gte(dailyExtractsTable.day, since))
     ).map((r) => r.id)
   );
-  const docs = await db
-    .select({ id: documentsTable.id })
-    .from(documentsTable)
-    .where(eq(documentsTable.status, "ready"));
+  // The app's own guide isn't part of the user's reading.
+  const guideIds = await guideDocumentIds();
+  const docs = (
+    await db
+      .select({ id: documentsTable.id })
+      .from(documentsTable)
+      .where(eq(documentsTable.status, "ready"))
+  ).filter((d) => !guideIds.has(d.id));
   const fresh = docs.filter((d) => !recent.has(d.id));
   const order = shuffle(fresh.length ? fresh : docs).concat(fresh.length ? shuffle(docs.filter((d) => recent.has(d.id))) : []);
 

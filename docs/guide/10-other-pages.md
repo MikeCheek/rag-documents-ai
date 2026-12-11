@@ -1,0 +1,72 @@
+# Today's extract, the Constellation and the Ledger
+
+## Today's extract
+
+Once a day, the new-chat screen shows one passage from your Shelf with a
+short explanation by the model: a title for the idea, what it says in plain
+words, why it matters, and a question to think about. It's written in the
+passage's own language.
+
+- **Read in document** opens the reader at that passage.
+- **Ask about this** puts the question in the prompt box and limits the chat
+  to that document, so you can edit the question before sending.
+- **Show the passage** reveals the quoted text.
+- **✕** hides the card until tomorrow.
+
+### How the passage is chosen
+
+1. A **document** is drawn first, each one equally likely, so a long
+   textbook doesn't crowd out short papers. Documents shown in the last two
+   weeks wait while others remain.
+2. From a random sample of that document's passages, it keeps those that
+   read well on their own, skipping references and bibliographies, tables
+   of contents, appendices, tables, formulas, glossaries, text with many
+   citations or links, and text the PDF mangled.
+3. It picks among the most readable few. A passage is never shown twice.
+
+The app's own guides are never used.
+
+### When it's made
+
+The background worker prepares it from 06:00 in your time zone (your
+browser's zone is saved the first time you open the app), so it's ready
+when you arrive and never waits on the model. If you open the app earlier,
+opening it starts the preparation and the card appears within a few
+minutes. A failed attempt is retried every 30 minutes, up to 5 times a day.
+
+It costs one model call a day.
+
+## The Constellation
+
+A 3D map of meaning. Type a word or phrase and it's placed among the
+passages closest to it in meaning (its 40 nearest neighbors, plus a sample
+of unrelated passages for contrast), projected from the 384-dimension
+embedding space to 3D with UMAP.
+
+- Each document has its own color.
+- Click a point to read its passage.
+- Drag to rotate; **Auto-rotate** turns it slowly on its own.
+
+It's a way to see what the search "sees": passages close to your phrase
+are the ones vector search would find first.
+
+## The Ledger
+
+The Ledger shows what's stored and what's being used:
+
+- **Database**: documents ready, passages stored, characters of text,
+  answers generated.
+- **API usage** for OpenRouter, Cohere and the local model: calls in the
+  last minute, today and this month, and tokens, against each provider's
+  limits. The pencil edits the limits (defaults in the
+  [Settings reference](07-settings.md#usage-limits-on-the-ledger)). The
+  rings in the top bar show the same at a glance: green, then amber from
+  65%, red from 90%.
+- **Passage usage**: how often each passage has been cited, so you can see
+  which parts of your documents get used.
+- **Tool usage**: how often the agent calls each tool.
+- **Timing**: how long each step of answering takes (searching, reranking,
+  writing, tool calls), with a 14-day trend.
+
+**Clear usage history** in **Method → Danger zone** resets the counts and
+timings.
