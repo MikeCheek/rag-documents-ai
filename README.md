@@ -236,6 +236,16 @@ Seven tabs:
 
 Changes save immediately.
 
+### On a phone
+
+The whole app works on a phone screen, laid out like the ChatGPT and Claude
+apps: a menu button opens the pages and your chats, the RAG/Agent switch
+sits in the top bar, and sources open as a full-screen sheet. Add it to the
+home screen ("Add to Home Screen" in Safari or Chrome) and it opens full
+screen with its own icon. To reach it away from home without opening it to
+the internet, use a private network such as [Tailscale](https://tailscale.com)
+(`tailscale serve 3880` gives it an HTTPS address only your devices see).
+
 ## Quick start with Docker
 
 You only need [Docker](https://www.docker.com/products/docker-desktop/). This

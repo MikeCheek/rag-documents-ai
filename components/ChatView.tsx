@@ -563,7 +563,7 @@ export function ChatView({
               }}
             />
           ) : (
-            <div className="w-full mx-auto px-6 py-8 flex flex-col gap-6">
+            <div className="w-full mx-auto px-3 sm:px-6 py-5 sm:py-8 flex flex-col gap-6">
               {messages.map((m) => {
                 const versions = m.editGroupId ? versionsByGroup[m.editGroupId] : undefined;
                 const versionIndex = m.editGroupId
@@ -615,7 +615,7 @@ export function ChatView({
           )}
         </div>
 
-        <div className="border-t border-ink-600 bg-ink-900 px-6 py-4">
+        <div className="border-t border-ink-600 bg-ink-900 px-3 sm:px-6 pt-3 sm:pt-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4">
           {(readyDocs.length >= 2 || activeDeepMode !== "off") && (
             <div className="max-w-[720px] mx-auto mb-2 flex items-center gap-2 flex-wrap">
               <DocumentScopePicker documents={readyDocs} selected={activeScope} onChange={setScope} />
@@ -649,7 +649,7 @@ export function ChatView({
                       ? "Ask the agent to do something..."
                       : "Ask about your documents..."
               }
-              className="w-full resize-none bg-transparent text-[15px] text-paper-200 placeholder:text-paper-400 outline-none px-1 py-1 max-h-48 overflow-y-auto"
+              className="w-full resize-none bg-transparent text-base sm:text-[15px] text-paper-200 placeholder:text-paper-400 outline-none px-1 py-1 max-h-48 overflow-y-auto"
             />
             <div className="flex items-center gap-2 mt-1.5">
               <ComposerOptionsButton disabled={isBusy} />
@@ -659,7 +659,7 @@ export function ChatView({
                 <button
                   type="button"
                   onClick={stop}
-                  className="flex items-center justify-center h-8 w-8 rounded-full bg-rust-500 text-ink-950 hover:bg-rust-400 transition-colors shrink-0"
+                  className="flex items-center justify-center h-9 w-9 sm:h-8 sm:w-8 rounded-full bg-rust-500 text-ink-950 hover:bg-rust-400 transition-colors shrink-0"
                   aria-label="Stop"
                   title="Stop generating"
                 >
@@ -669,7 +669,7 @@ export function ChatView({
                 <button
                   type="submit"
                   disabled={!input.trim()}
-                  className="flex items-center justify-center h-8 w-8 rounded-full bg-brass-400 text-ink-950 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-brass-300 transition-colors shrink-0"
+                  className="flex items-center justify-center h-9 w-9 sm:h-8 sm:w-8 rounded-full bg-brass-400 text-ink-950 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-brass-300 transition-colors shrink-0"
                   aria-label="Send"
                 >
                   <ArrowUp size={16} strokeWidth={2.5} />
@@ -680,17 +680,14 @@ export function ChatView({
           <div className="max-w-[720px] mx-auto mt-2 flex items-center gap-3">
             <ContextGauge context={context} busy={isBusy} onCompact={compactNow} />
             <p className="flex-1 text-center text-[11px] text-paper-400 leading-relaxed">
-              {mode === "agent" ? (
-                <>AI-generated: it can make mistakes, so check anything important.</>
-              ) : (
-                <>
-                  AI-generated: it can make mistakes, so check anything important.
-                  This is a RAG assistant, not an autonomous agent.
-                </>
-              )}
+              <span className="sm:hidden">AI can make mistakes. Check important info.</span>
+              <span className="hidden sm:inline">
+                AI-generated: it can make mistakes, so check anything important.
+                {mode === "rag" && " This is a RAG assistant, not an autonomous agent."}
+              </span>
             </p>
             {/* Balances the gauge, so the note stays centered under the input. */}
-            <div className="w-14 shrink-0" aria-hidden />
+            <div className="w-14 shrink-0 hidden sm:block" aria-hidden />
           </div>
         </div>
       </div>
@@ -719,11 +716,11 @@ function EmptyState({
   onAskExtract: (question: string, documentId: string | null) => void;
 }) {
   return (
-    <div className="min-h-full flex flex-col items-center justify-center px-6 py-10 text-center">
+    <div className="min-h-full flex flex-col items-center justify-center px-4 sm:px-6 py-8 sm:py-10 text-center">
       <div className="flex items-center justify-center h-12 w-12 rounded-full border border-brass-400/40 mb-5">
         <BookOpen size={20} className="text-brass-300" />
       </div>
-      <h2 className="font-serif italic text-3xl text-paper-100">
+      <h2 className="font-serif italic text-2xl sm:text-3xl text-paper-100">
         {mode === "agent" ? "Ask the agent anything" : "Ask your documents anything"}
       </h2>
       <p className="text-paper-400 mt-3 max-w-md leading-relaxed">

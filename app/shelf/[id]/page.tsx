@@ -44,6 +44,8 @@ function hostnameOf(url: string): string {
 export default function DocumentReaderPage({ params }: { params: { id: string } }) {
   const [document_, setDocument] = useState<DocumentRecord | null>(null);
   const [original, setOriginal] = useState<Original | null>(null);
+  // Phones: the summary and topics fold away, so the text starts on screen.
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -188,20 +190,20 @@ export default function DocumentReaderPage({ params }: { params: { id: string } 
   return (
     <main className="h-full flex flex-col bg-ink-900 text-paper-200 overflow-hidden">
       {/* Header */}
-      <div className="border-b border-ink-600 bg-ink-900/95 px-6 py-4">
+      <div className="border-b border-ink-600 bg-ink-900/95 px-4 sm:px-6 py-3 sm:py-4">
         <div className="max-w-[860px] mx-auto">
           <Link
             href="/shelf"
-            className="inline-flex items-center gap-1.5 text-xs text-paper-400 hover:text-paper-200 transition-colors mb-3"
+            className="inline-flex items-center gap-1.5 text-xs text-paper-400 hover:text-paper-200 transition-colors mb-2 sm:mb-3"
           >
             <ArrowLeft size={13} /> The Shelf
           </Link>
           <div className="flex items-start gap-3">
-            <div className="flex items-center justify-center h-10 w-10 rounded-lg bg-ink-700 text-paper-400 shrink-0">
+            <div className="hidden sm:flex items-center justify-center h-10 w-10 rounded-lg bg-ink-700 text-paper-400 shrink-0">
               {document_.sourceUrl ? <Globe size={18} /> : <FileText size={18} />}
             </div>
             <div className="flex-1 min-w-0">
-              <h1 className="font-serif text-2xl text-paper-100 leading-tight break-words">{document_.name}</h1>
+              <h1 className="font-serif text-xl sm:text-2xl text-paper-100 leading-tight break-words">{document_.name}</h1>
               <p className="mt-1 text-xs text-paper-400 flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="font-mono uppercase">{document_.fileType}</span>
                 <span>·</span>
@@ -230,11 +232,24 @@ export default function DocumentReaderPage({ params }: { params: { id: string } 
                   </>
                 )}
               </p>
+              {(document_.summary || document_.summaryTopics) && (
+                <button
+                  type="button"
+                  onClick={() => setAboutOpen((o) => !o)}
+                  aria-expanded={aboutOpen}
+                  className="sm:hidden mt-2 inline-flex items-center gap-1 text-xs text-brass-300"
+                >
+                  {aboutOpen ? "Hide summary" : "Show summary"}
+                  <ChevronDown size={12} className={cn("transition-transform", aboutOpen && "rotate-180")} />
+                </button>
+              )}
               {document_.summary && (
-                <p className="mt-3 text-sm text-paper-300 leading-relaxed max-w-prose">{document_.summary}</p>
+                <p className={cn("mt-3 text-sm text-paper-300 leading-relaxed max-w-prose", !aboutOpen && "hidden sm:block")}>
+                  {document_.summary}
+                </p>
               )}
               {document_.summaryTopics && (
-                <div className="mt-2 flex flex-wrap gap-1.5">
+                <div className={cn("mt-2 flex-wrap gap-1.5", aboutOpen ? "flex" : "hidden sm:flex")}>
                   {document_.summaryTopics.split(",").map((t) => t.trim()).filter(Boolean).map((t) => (
                     <span key={t} className="rounded-full border border-ink-600 px-2 py-0.5 text-[11px] text-paper-400">
                       {t}
@@ -246,15 +261,16 @@ export default function DocumentReaderPage({ params }: { params: { id: string } 
             {original && (
               <a
                 href={`/api/documents/${document_.id}/file?download=1`}
-                className="shrink-0 flex items-center gap-1.5 rounded-lg border border-ink-600 px-3 py-1.5 text-xs text-paper-300 hover:border-brass-400/60 hover:text-brass-300 transition-colors"
+                aria-label="Download"
+                className="shrink-0 flex items-center gap-1.5 rounded-lg border border-ink-600 px-2.5 sm:px-3 py-1.5 text-xs text-paper-300 hover:border-brass-400/60 hover:text-brass-300 transition-colors"
               >
-                <Download size={13} /> Download
+                <Download size={13} /> <span className="hidden sm:inline">Download</span>
               </a>
             )}
           </div>
 
           {/* View switch + find */}
-          <div className="mt-4 flex flex-wrap items-center gap-3">
+          <div className="mt-3 sm:mt-4 flex flex-wrap items-center gap-3">
             {isPdf && (
               <div className="flex items-center rounded-lg border border-ink-600 bg-ink-800 p-0.5">
                 {(["original", "text"] as View[]).map((v) => (
@@ -319,7 +335,7 @@ export default function DocumentReaderPage({ params }: { params: { id: string } 
         />
       ) : (
         <div className="flex-1 overflow-y-auto">
-          <div ref={textRef} className="max-w-[760px] mx-auto px-6 py-8">
+          <div ref={textRef} className="max-w-[760px] mx-auto px-4 sm:px-6 py-6 sm:py-8">
             {!original && !document_.sourceUrl && segments.length > 0 && (
               <p className="mb-6 flex items-start gap-2 rounded-lg border border-ink-600 bg-ink-800/60 px-3 py-2 text-xs text-paper-400 leading-relaxed">
                 <Info size={13} className="mt-0.5 shrink-0" />

@@ -270,7 +270,7 @@ export function MessageBubble({
             )}
             <CopyButton text={message.content} />
           </div>
-          <div className="max-w-[75%] rounded-2xl rounded-tr-sm bg-ink-700 px-4 py-2.5 text-[15px] text-paper-200">
+          <div className="max-w-[85%] sm:max-w-[75%] rounded-2xl rounded-tr-sm bg-ink-700 px-4 py-2.5 text-[15px] text-paper-200">
             {message.content}
           </div>
         </div>
@@ -390,8 +390,8 @@ export function MessageBubble({
 
   return (
     <div className="flex justify-start animate-rise group">
-      <div className="max-w-[80%] w-full">
-        <div className="border-l-2 border-brass-400/50 pl-4">
+      <div className="w-full sm:max-w-[80%]">
+        <div className="border-l-2 border-brass-400/50 pl-3 sm:pl-4">
           {message.error ? (
             <div className="flex items-start gap-2 text-rust-400 text-sm">
               <AlertTriangle size={16} className="mt-0.5 shrink-0" />

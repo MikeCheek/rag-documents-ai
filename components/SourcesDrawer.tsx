@@ -32,7 +32,7 @@ export function SourcesDrawer({
       : "ordered by similarity";
 
   return (
-    <aside className="w-[360px] shrink-0 border-l border-ink-600 bg-ink-850 flex flex-col animate-slidein">
+    <aside className="fixed inset-0 z-40 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:static md:inset-auto md:z-auto md:p-0 md:w-[360px] shrink-0 md:border-l border-ink-600 bg-ink-850 flex flex-col animate-slidein">
       <div className="flex items-center justify-between px-5 py-4 border-b border-ink-600">
         <div>
           <h2 className="font-serif text-lg text-paper-200">Sources</h2>
@@ -42,7 +42,7 @@ export function SourcesDrawer({
         </div>
         <button
           onClick={onClose}
-          className="text-paper-400 hover:text-paper-200 transition-colors p-1 -mr-1"
+          className="text-paper-400 hover:text-paper-200 transition-colors p-2 -mr-2 md:p-1 md:-mr-1"
           aria-label="Close sources panel"
         >
           <X size={18} />

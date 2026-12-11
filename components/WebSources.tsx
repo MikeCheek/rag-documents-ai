@@ -156,7 +156,7 @@ export function WebSources({
               {added ? (
                 <span className="shrink-0 flex items-center gap-1 text-xs text-teal-400">
                   <Check size={13} />
-                  On shelf
+                  <span className="hidden sm:inline">On shelf</span>
                 </span>
               ) : (
                 <button
@@ -164,10 +164,11 @@ export function WebSources({
                   onClick={() => add(source)}
                   disabled={state?.status === "adding"}
                   className={cn(
-                    "shrink-0 flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors",
+                    "shrink-0 flex items-center gap-1 rounded-full border px-2.5 py-1.5 sm:py-0.5 text-xs transition-colors",
                     "border-ink-600 text-paper-300 hover:border-brass-400/60 hover:text-brass-300",
                     "disabled:opacity-60 disabled:cursor-wait"
                   )}
+                  aria-label={hasPdf ? "Add PDF to shelf" : "Add to shelf"}
                   title={
                     hasPdf
                       ? "Download the PDF and add it to your Shelf"
@@ -179,7 +180,11 @@ export function WebSources({
                   ) : (
                     <BookmarkPlus size={12} />
                   )}
-                  {state?.status === "error" ? "Retry" : hasPdf ? "Add PDF to shelf" : "Add to shelf"}
+                  {/* Phones: just the icon (and "PDF" when it adds one), so the title has room. */}
+                  <span className={cn(state?.status !== "error" && "hidden sm:inline")}>
+                    {state?.status === "error" ? "Retry" : hasPdf ? "Add PDF to shelf" : "Add to shelf"}
+                  </span>
+                  {hasPdf && state?.status !== "error" && <span className="sm:hidden">PDF</span>}
                 </button>
               )}
             </li>

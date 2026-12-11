@@ -1,6 +1,7 @@
 "use client";
 
-import { Pin, PinOff, Plus, Trash2, MessageSquare } from "lucide-react";
+import { useState } from "react";
+import { MoreHorizontal, Pin, PinOff, Plus, Trash2, MessageSquare } from "lucide-react";
 import type { ChatSummary } from "@/types";
 import { relativeTime, cn } from "@/lib/utils";
 import { InlineEditableText } from "./InlineEditableText";
@@ -87,6 +88,8 @@ function ChatGroup({
   onRename: (id: string, title: string) => void;
   onDelete: (id: string) => void;
 }) {
+  // Touch screens have no hover: a "⋯" button shows a chat's actions.
+  const [actionsFor, setActionsFor] = useState<string | null>(null);
   return (
     <div>
       {label && <p className="text-[11px] text-paper-400 px-1.5 mb-1.5">{label}</p>}
@@ -116,13 +119,29 @@ function ChatGroup({
               />
               <p className="text-[11px] text-paper-400 mt-0.5">{relativeTime(chat.updatedAt)}</p>
             </div>
-            <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActionsFor((cur) => (cur === chat.id ? null : chat.id));
+              }}
+              className={cn("md:hidden text-paper-400 p-2 -my-1 shrink-0", actionsFor === chat.id && "hidden")}
+              aria-label="Chat actions"
+            >
+              <MoreHorizontal size={16} />
+            </button>
+            <div
+              className={cn(
+                "items-center gap-0.5 md:flex md:opacity-0 md:group-hover:opacity-100 transition-opacity shrink-0",
+                actionsFor === chat.id ? "flex" : "hidden"
+              )}
+            >
               <button
                 onClick={(e) => {
                   e.stopPropagation();
                   onPin(chat.id, !chat.pinned);
                 }}
-                className="text-paper-400 hover:text-brass-300 p-1"
+                className="text-paper-400 hover:text-brass-300 p-2 md:p-1"
                 aria-label={chat.pinned ? "Unpin chat" : "Pin chat"}
               >
                 {chat.pinned ? <PinOff size={13} /> : <Pin size={13} />}
@@ -134,7 +153,7 @@ function ChatGroup({
                     onDelete(chat.id);
                   }
                 }}
-                className="text-paper-400 hover:text-rust-400 p-1"
+                className="text-paper-400 hover:text-rust-400 p-2 md:p-1"
                 aria-label="Delete chat"
               >
                 <Trash2 size={13} />

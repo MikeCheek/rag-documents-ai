@@ -19,6 +19,9 @@ export const config = {
 
 /** Reachable without a session: the login page and the sign-in/out endpoints. */
 const PUBLIC_PATHS = new Set(["/login", "/api/auth/login", "/api/auth/logout"]);
+// The app's icons and manifest: a phone fetches them when adding the app to
+// its home screen, possibly from the login page. They hold nothing private.
+const PUBLIC_ASSETS = new Set(["/manifest.webmanifest", "/icon.svg", "/apple-icon.png"]);
 
 let warned = false;
 
@@ -45,7 +48,7 @@ export async function middleware(req: NextRequest) {
     return NextResponse.next();
   }
 
-  if (session) return NextResponse.next();
+  if (session || PUBLIC_ASSETS.has(pathname) || pathname.startsWith("/icons/")) return NextResponse.next();
 
   if (pathname.startsWith("/api/")) {
     return NextResponse.json({ error: "Not signed in." }, { status: 401 });
