@@ -90,6 +90,34 @@ it's stopped ("start on request"), using the last settings that loaded.
 The first answer then waits for the model to load, from about a minute to
 a few minutes.
 
+### Images with a local model?
+
+Images are described by a vision model on OpenRouter (see
+[Chat](02-chat.md#images-in-a-question)). The Lab's llama.cpp can run
+vision models too, and this was measured on December 11, 2026 with
+**Qwen3-VL 4B** (Q4_K_M, 2.8 GB with its image part), on the test laptop,
+next to Qwen3 8B:
+
+| | Qwen3-VL 4B on the CPU, locally | `muse-ember` on OpenRouter |
+|---|---|---|
+| Time per image | about 3 minutes and 15 seconds (1.5 minutes just to read the image, then 3–6 tokens/s) | 4–5 seconds |
+| Quality on two app screenshots | detailed and well organized, but misread 3 numbers on the Ledger (8/20 for 0/20, 188.8k for 108.0k) | every number right |
+| Memory | +2.8 GB of RAM: 10 of 13 GB in use | none |
+| Privacy | the image stays on the PC | sent to OpenRouter |
+
+It can't share the GPU: Qwen3 8B already uses 5.6 of its 6 GB. The other
+options are worse:
+
+- **One model for both**, Qwen3-VL 8B, doesn't fit on the 6 GB GPU with
+  its image part, so part of it would run on the CPU, and every answer
+  would be several times slower.
+- **Swapping models** on the GPU for each image costs one to two minutes
+  of loading each way, more than the CPU takes.
+
+So it isn't worth it for questions with an image. It could make sense for
+Shelf images you'd rather not send out, since those are described in the
+background and the wait matters less. The app doesn't offer that yet.
+
 ### When the model freezes
 
 The Lab checks its model with a 1-token request when it has been quiet for
