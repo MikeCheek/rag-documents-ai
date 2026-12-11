@@ -252,7 +252,8 @@ color, and clicking a point shows its text.
 
 Seven tabs:
 
-- **General**: model, query optimization and reranking.
+- **General**: model, query optimization, reranking, follow-up questions,
+  the vision model for images, and phone notifications.
 - **Agent**: tool limit and web search.
 - **Integrations**: connections, tools and MCP servers.
 - **Memory**: what the agent remembers.
@@ -272,6 +273,8 @@ home screen ("Add to Home Screen" in Safari or Chrome) and it opens full
 screen with its own icon. To reach it away from home without opening it to
 the internet, use a private network such as [Tailscale](https://tailscale.com)
 (`tailscale serve 3880` gives it an HTTPS address only your devices see).
+Installed from that address, it also appears in Android's share menu and
+can send notifications (below).
 
 ## Guides
 

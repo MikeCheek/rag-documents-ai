@@ -119,6 +119,13 @@ the share menu of other apps:
 The Shelf then opens and shows the new document being indexed, or why it
 couldn't be added.
 
+If **Reading Room** isn't in the share menu, the app on the phone was
+installed before sharing existed, or as a plain shortcut. Chrome refreshes
+an installed app's settings only now and then, so reinstall it: remove it
+from the home screen, open the address in Chrome, and choose **Install
+app**. It's installed properly when it's listed under **Settings → Apps**.
+Shared items may be in the full list of apps, below the suggestions.
+
 ### Notifications
 
 Under **Method → General → Notifications**, **Turn on for this device**

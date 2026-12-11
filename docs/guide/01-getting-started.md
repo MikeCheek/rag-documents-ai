@@ -83,6 +83,14 @@ the Shelf, collapsed until you open it.
 - **The language model** writes the answers. It is either a model on
   [OpenRouter](https://openrouter.ai) (free models by default), or a model
   running on your own computer, such as one started in Local AI Lab. With a
-  local model, nothing leaves your machine.
+  local model, your questions, documents and answers stay on your machine,
+  with two exceptions you choose to use:
+  - **Images** (added to the Shelf or attached to a question) are described
+    by a vision model on OpenRouter, because the local models here can't
+    read images. Text in Shelf images is also read offline with OCR.
+  - **Phone notifications** go through Google's push service, encrypted so
+    that only your phone can read them.
 - **Optional services**: Cohere for reranking, SearXNG for web search, and
   any APIs or MCP servers you connect.
+- **The agent's Python code** runs in a separate container on your computer,
+  with no internet.

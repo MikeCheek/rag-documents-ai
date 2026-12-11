@@ -62,6 +62,17 @@ so any model can use it, local ones included.
   the image work without attaching it again.
 - Photos are scaled to 2,048 pixels on the longest side before sending.
   The limit is 8 MB.
+- One image per question, PNG, JPG or WebP.
+- The answering model never sees the image, only the description. Details
+  the vision model leaves out are lost, so a specific question ("what's
+  the Q3 value?") works better than "what's this?".
+- It works while documents are being indexed: describing your image is
+  part of the question, not background work. Shelf images being described
+  in the background share the same OpenRouter per-minute limit, so a
+  question's image can wait a few seconds for a free slot.
+- **Privacy**: the image is sent to OpenRouter and the vision model's
+  provider, even when answers are local. Free models may keep what they're
+  sent, so don't attach anything sensitive.
 - It needs an OpenRouter key, even when answers come from a local model,
   and costs one extra call. Which model describes images is set under
   **Method → General → Images**; when the free ones are busy, the next free
