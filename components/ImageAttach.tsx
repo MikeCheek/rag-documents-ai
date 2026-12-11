@@ -3,8 +3,8 @@
 // Attaching an image to a chat question. The server has a vision model
 // describe it (lib/rag/vision.ts); the answer comes from the usual model.
 
-import { useRef } from "react";
-import { ImagePlus, Image as ImageIcon, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Clock, ImagePlus, Image as ImageIcon, X } from "lucide-react";
 
 export type PendingImage = { name: string; mimeType: string; dataUrl: string };
 
@@ -85,8 +85,43 @@ export function AttachImageButton({
 }
 
 /** The image waiting in the composer, with a button to remove it. */
+type VisionStatus = { cloud: boolean; local: boolean; message: string | null };
+
+/**
+ * When the cloud vision model can't be used (daily limit, all busy), says
+ * so: until it resets, the slow local model describes the image.
+ */
+function VisionLimitNotice() {
+  const [status, setStatus] = useState<VisionStatus | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    fetch(`/api/vision-status?tz=${encodeURIComponent(tz)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((s) => alive && setStatus(s))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  if (!status || status.cloud) return null;
+  return (
+    <p role="status" className="mb-1.5 flex items-start gap-1.5 rounded-lg border border-rust-500/40 bg-rust-500/10 px-2 py-1.5 text-xs text-rust-300">
+      <Clock size={13} className="mt-px shrink-0" />
+      <span>
+        {status.message}{" "}
+        {status.local
+          ? "Until then the slow local model reads images: expect about 3 minutes."
+          : "No local vision model is available, so this image can't be read until then."}
+      </span>
+    </p>
+  );
+}
+
 export function PendingImageChip({ image, onRemove }: { image: PendingImage; onRemove: () => void }) {
   return (
+    <>
+    <VisionLimitNotice />
     <div className="mb-1.5 flex items-center gap-2 self-start rounded-xl border border-ink-600 bg-ink-900/60 p-1 pr-2 max-w-full">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={image.dataUrl} alt="" className="h-10 w-10 rounded-lg object-cover shrink-0" />
@@ -100,6 +135,7 @@ export function PendingImageChip({ image, onRemove }: { image: PendingImage; onR
         <X size={13} />
       </button>
     </div>
+    </>
   );
 }
 

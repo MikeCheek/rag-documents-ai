@@ -1,4 +1,4 @@
-import { describeImage, imageDocumentText, ocrImage, visionAvailable } from "@/lib/rag/vision";
+import { describeImage, imageDocumentText, localVisionUrl, ocrImage, visionAvailable } from "@/lib/rag/vision";
 import { getSettings } from "@/lib/rag/settings";
 import { asc, eq } from "drizzle-orm";
 import { getDb, chunksTable, documentsTable } from "@/db";
@@ -57,13 +57,15 @@ async function readImage(job: Job, mimeType: string, image: Buffer): Promise<str
 
   let description: string | null = null;
   let visionError: string | null = null;
-  if (visionAvailable()) {
+  const settings = await getSettings();
+  if (visionAvailable() || (await localVisionUrl(settings))) {
     try {
-      description = await describeImage(image, mimeType, { kind: "shelf", fileName }, await getSettings());
+      // Cloud first; past its limit, the local model (minutes per image).
+      description = (await describeImage(image, mimeType, { kind: "shelf", fileName }, settings)).text;
     } catch (err: any) {
       const status = Number(err?.status);
-      // Free vision models are often all busy at once for a few minutes:
-      // wait for one instead of using up the job's attempts.
+      // Neither is free right now: wait for one instead of using up the
+      // job's attempts.
       if (status === 429 || status >= 500) {
         throw new JobDeferred(`Waiting for a vision model to be free: ${err?.message ?? err}`);
       }

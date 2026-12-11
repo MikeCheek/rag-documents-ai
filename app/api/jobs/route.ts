@@ -1,4 +1,5 @@
 import { localModelProblem } from "@/lib/rag/local-health";
+import { pendingImageCount } from "@/lib/rag/document-images";
 import { getSettings } from "@/lib/rag/settings";
 import { NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
@@ -22,6 +23,8 @@ export type BackgroundWork = {
   failedRecently: number;
   /** The local model isn't answering (lib/rag/local-health.ts). */
   localModel: { message: string } | null;
+  /** Document images waiting for the local vision model (described while the app is idle). */
+  imagesPending: number;
 };
 
 // The jobs table stores UTC times without a zone: the driver may hand them
@@ -65,6 +68,7 @@ export async function GET() {
       })),
       failedRecently: failed?.n ?? 0,
       localModel: await localModelProblem(await getSettings()).catch(() => null),
+      imagesPending: await pendingImageCount().catch(() => 0),
     };
     return NextResponse.json(body);
   } catch (err: any) {

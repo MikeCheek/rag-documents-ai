@@ -1,3 +1,4 @@
+import { pendingImageCount, searchDocumentImages } from "@/lib/rag/document-images";
 import { Parser } from "expr-eval";
 import { desc, eq } from "drizzle-orm";
 import { getDb, documentsTable } from "@/db";
@@ -64,6 +65,27 @@ export const BUILTIN_TOOL_DEFINITIONS = [
           expression: { type: "string", description: "The arithmetic expression to evaluate." },
         },
         required: ["expression"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "find_images",
+      description:
+        "Find figures, charts, diagrams and photos inside the user's documents, by what they show. Only images already described in the background are found. Use it when a picture would help the answer (\"show me the architecture diagram\", \"what does the results chart look like\") or the user asks for one. Each result has a description and a `markdown` field: put that markdown in your answer, as is, to show the image to the user, with the document and page as its source.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "What the image should show." },
+          limit: { type: "number", description: "Max number of images (1-5, default 3)." },
+          documents: {
+            type: "array",
+            items: { type: "string" },
+            description: "Optional: only look in these documents, by name as shown by list_documents.",
+          },
+        },
+        required: ["query"],
       },
     },
   },
@@ -398,6 +420,35 @@ export type BuiltinToolOutcome = {
   figures?: string[];
 };
 
+async function execFindImages(args: { query?: unknown; limit?: unknown; documents?: unknown }, context: ToolContext) {
+  const query = typeof args.query === "string" ? args.query.trim() : "";
+  if (!query) throw new Error("query is required");
+  const limit = Math.min(5, Math.max(1, Math.round(Number(args.limit) || 3)));
+  const names = Array.isArray(args.documents)
+    ? args.documents.filter((d): d is string => typeof d === "string" && d.trim() !== "")
+    : [];
+  // Same scope rule as search_documents: names only narrow the user's scope.
+  let documentIds = context.documentIds;
+  if (names.length > 0) {
+    const requested = await resolveDocumentNames(names);
+    documentIds = documentIds ? requested.filter((id) => documentIds!.includes(id)) : requested;
+    if (documentIds.length === 0) {
+      throw new Error("Those documents are outside the documents the user limited this conversation to.");
+    }
+  }
+  const images = await searchDocumentImages(query, { limit, documentIds });
+  if (images.length === 0) {
+    const pending = await pendingImageCount();
+    return {
+      images: [],
+      note: pending
+        ? `No described image matches. ${pending} image${pending === 1 ? " is" : "s are"} still waiting to be described while the app is idle.`
+        : "No image in the documents matches.",
+    };
+  }
+  return { images };
+}
+
 async function execRunPython(args: { code?: unknown; files?: unknown }, context: ToolContext): Promise<BuiltinToolOutcome> {
   const code = typeof args.code === "string" ? args.code : "";
   const names = Array.isArray(args.files)
@@ -619,6 +670,8 @@ export async function executeBuiltinTool(
         return { success: true, result: execCalculator(args) };
       case "run_python":
         return await execRunPython(args, context);
+      case "find_images":
+        return { success: true, result: await execFindImages(args, context) };
       case "current_datetime":
         return { success: true, result: execCurrentDatetime(args) };
       case "web_search": {

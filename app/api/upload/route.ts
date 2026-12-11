@@ -1,3 +1,4 @@
+import { markActivity } from "@/lib/activity";
 import { NextRequest } from "next/server";
 import { createEventStream } from "@/lib/stream";
 import { describeError } from "@/lib/db-errors";
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
 export async function POST(req: NextRequest) {
+  markActivity();
   const { stream, send, close } = createEventStream();
 
   (async () => {

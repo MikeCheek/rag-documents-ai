@@ -1,3 +1,4 @@
+import { markActivity } from "@/lib/activity";
 import { NextRequest, NextResponse } from "next/server";
 import { addUploadedFile } from "@/lib/rag/add-upload";
 import { importWebDocument, WebImportError } from "@/lib/web/import";
@@ -15,6 +16,7 @@ export const maxDuration = 120;
  * Shelf opens, where the new documents show their progress.
  */
 export async function POST(req: NextRequest) {
+  markActivity();
   // A relative address: behind Docker and Tailscale, req.url's host is the
   // container's own (0.0.0.0), not the one the phone used.
   const back = (params: Record<string, string>) =>

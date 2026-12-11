@@ -26,6 +26,7 @@ export const documentsTable = pgTable("documents", {
   // when processing finishes — the basis for similarity-based grouping on
   // the Shelf, without re-scanning every chunk on every request.
   centroidEmbedding: vector("centroid_embedding", { dimensions: 384 }),
+  imagesCheckedAt: timestamp("images_checked_at"),
   // Postgres text-search config name for the document's detected language
   // (english, italian, ..., simple) — see lib/rag/language.ts.
   language: text("language").notNull().default("english"),
@@ -62,6 +63,28 @@ const bytea = customType<{ data: Buffer; driverData: Buffer }>({
 // The original file of an upload (0017_document_files.sql), kept so the
 // Shelf can display and download it. Absent for documents uploaded
 // before it existed and for web pages (their text is the document).
+/** Images inside documents, described while the app is idle (0029_document_images.sql). */
+export const documentImagesTable = pgTable("document_images", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  documentId: uuid("document_id")
+    .notNull()
+    .references(() => documentsTable.id, { onDelete: "cascade" }),
+  page: integer("page"),
+  idx: integer("idx").notNull(),
+  mimeType: text("mime_type").notNull(),
+  width: integer("width").notNull(),
+  height: integer("height").notNull(),
+  data: bytea("data").notNull(),
+  sha256: text("sha256").notNull(),
+  status: text("status").notNull().default("pending"),
+  attempts: integer("attempts").notNull().default(0),
+  description: text("description"),
+  embedding: vector("embedding", { dimensions: 384 }),
+  model: text("model"),
+  describedAt: timestamp("described_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export const documentFilesTable = pgTable("document_files", {
   documentId: uuid("document_id")
     .primaryKey()

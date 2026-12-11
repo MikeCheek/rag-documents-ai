@@ -597,6 +597,24 @@ const BubbleContext = createContext<{
 }>({ sourceCount: 0, onCiteClick: () => {}, isStreaming: false });
 
 const MARKDOWN_COMPONENTS: Components = {
+  // Only images from the user's own documents (find_images): an answer
+  // can't make the browser load an outside address.
+  img: function AnswerImage({ src, alt }) {
+    const ok = typeof src === "string" && /^\/api\/documents\/[0-9a-f-]{36}\/images\/[0-9a-f-]{36}$/i.test(src);
+    if (!ok) return alt ? <span className="text-paper-400">[{alt}]</span> : null;
+    return (
+      <a href={src} target="_blank" rel="noreferrer" className="block my-3 not-prose">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={src}
+          alt={alt ?? ""}
+          loading="lazy"
+          className="max-h-[420px] max-w-full rounded-lg border border-ink-600 bg-paper-50 object-contain"
+        />
+        {alt && <span className="mt-1 block text-xs text-paper-400">{alt}</span>}
+      </a>
+    );
+  },
   a: function Link({ href, children }) {
     const { sourceCount, onCiteClick } = useContext(BubbleContext);
     if (href?.startsWith("#cite-")) {

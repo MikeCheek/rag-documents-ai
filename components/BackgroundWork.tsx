@@ -128,6 +128,12 @@ export function BackgroundWork() {
               </li>
             ))}
           </ul>
+          {work.imagesPending > 0 && (
+            <p className="mt-2.5 pt-2.5 border-t border-ink-600 text-paper-400 leading-relaxed">
+              {work.imagesPending} document image{work.imagesPending === 1 ? "" : "s"} waiting to be described by the
+              local vision model. That happens after 10 minutes without using the app.
+            </p>
+          )}
           {work.failedRecently > 0 && (
             <p className="mt-2.5 pt-2.5 border-t border-ink-600 text-brass-300">
               {work.failedRecently} job{work.failedRecently === 1 ? "" : "s"} failed in the last day: see the Shelf for

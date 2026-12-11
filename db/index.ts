@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import {
   documentsTable,
   documentFilesTable,
+  documentImagesTable,
   chunksTable,
   apiCallsTable,
   chatsTable,
@@ -26,6 +27,7 @@ import {
 const schema = {
   documents: documentsTable,
   documentFiles: documentFilesTable,
+  documentImages: documentImagesTable,
   chunks: chunksTable,
   apiCalls: apiCallsTable,
   chats: chatsTable,
@@ -69,6 +71,7 @@ export function getDb() {
 export {
   documentsTable,
   documentFilesTable,
+  documentImagesTable,
   chunksTable,
   apiCallsTable,
   chatsTable,

@@ -1,3 +1,4 @@
+import { startImageLoop } from "@/lib/rag/document-images";
 import { notifyDocumentFinished, notifyMorningIfDue } from "@/lib/notify/events";
 import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb, documentsTable } from "@/db";
@@ -224,6 +225,8 @@ declare global {
 /** Starts the worker loop once per process (dev hot reloads included). */
 export function startWorker() {
   if (globalThis.__readingRoomWorker) return;
+  // Document images are described while the app is idle (lib/rag/document-images.ts).
+  startImageLoop();
   globalThis.__readingRoomWorker = (async () => {
     let reconciled = false;
     let dailyCheckedAt = 0;

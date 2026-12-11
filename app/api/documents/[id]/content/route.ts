@@ -1,3 +1,4 @@
+import { markActivity } from "@/lib/activity";
 import { NextResponse } from "next/server";
 import { asc, eq } from "drizzle-orm";
 import { getDb, documentsTable, documentFilesTable, chunksTable } from "@/db";
@@ -14,6 +15,7 @@ export const dynamic = "force-dynamic";
  * from its chunks, which every document has.
  */
 export async function GET(_req: Request, { params }: { params: { id: string } }) {
+  markActivity();
   if (!isUuid(params.id)) return NextResponse.json({ error: "Document not found" }, { status: 404 });
   try {
     const db = getDb();

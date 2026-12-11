@@ -1,3 +1,4 @@
+import { markActivity } from "@/lib/activity";
 import { NextResponse } from "next/server";
 import { desc } from "drizzle-orm";
 import { getDb, documentsTable } from "@/db";
@@ -7,6 +8,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  markActivity();
   try {
     const db = getDb();
     // Explicit columns: skips each document's 384-float centroid, which

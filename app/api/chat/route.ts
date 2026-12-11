@@ -1,4 +1,6 @@
-import { describeImage, parseChatImage, visionAvailable, withAttachment } from "@/lib/rag/vision";
+import { markActivity } from "@/lib/activity";
+import { cloudLimitMessage, describeImage, parseChatImage, withAttachment } from "@/lib/rag/vision";
+import { getTimeZone } from "@/lib/daily/extract";
 import { NextRequest } from "next/server";
 import { eq, inArray } from "drizzle-orm";
 import { getDb, chatsTable, chatMessagesTable, documentsTable } from "@/db";
@@ -43,6 +45,7 @@ export const maxDuration = 120;
 
 
 export async function POST(req: NextRequest) {
+  markActivity();
   const { stream, send, close } = createEventStream();
 
   // How full the chat's context is now, for the gauge under the prompt
@@ -102,28 +105,36 @@ export async function POST(req: NextRequest) {
       }
       let attachment: { name: string; description: string } | null = null;
       if (image) {
-        if (!visionAvailable()) {
-          send({ type: "error", message: "Reading images needs an OpenRouter key (OPENROUTER_API_KEY)." });
-          close();
-          return;
-        }
         send({ type: "stage", stage: "describing", detail: image.name });
         let description: string;
         try {
-          description = await describeImage(
+          const tz = await getTimeZone();
+          const described = await describeImage(
             image.data,
             image.mimeType,
             { kind: "question", question: query },
             await getSettings(),
-            req.signal
+            req.signal,
+            {
+              // Cloud limit reached: say so, and that this takes minutes.
+              onLocal: (cloud) =>
+                send({
+                  type: "stage",
+                  stage: "describing",
+                  detail: `${cloudLimitMessage(cloud, tz)} Using the slow local model, about 3 minutes`,
+                }),
+            }
           );
+          description = described.text;
         } catch (err: any) {
           if (req.signal.aborted) throw err;
           const status = Number(err?.status);
           send({
             type: "error",
             message:
-              status === 429 || status >= 500
+              status === 503 && err?.cloud
+                ? `${err.message} No local vision model is available either (Local AI Lab), so the image couldn't be read.`
+                : status === 429 || status >= 500
                 ? "The free vision models are all busy right now, so the image couldn't be read. Try again in a minute, or pick another vision model in Method > General."
                 : `The image couldn't be read: ${err?.message ?? err}`,
           });
