@@ -17,6 +17,7 @@ import {
   apiConnectionsTable,
   mcpServersTable,
   dailyExtractsTable,
+  reviewCardsTable,
   guideDocumentsTable,
 } from "./schema";
 
@@ -37,6 +38,7 @@ const schema = {
   apiConnections: apiConnectionsTable,
   mcpServers: mcpServersTable,
   dailyExtracts: dailyExtractsTable,
+  reviewCards: reviewCardsTable,
   guideDocuments: guideDocumentsTable,
 };
 
@@ -77,5 +79,6 @@ export {
   apiConnectionsTable,
   mcpServersTable,
   dailyExtractsTable,
+  reviewCardsTable,
   guideDocumentsTable,
 };

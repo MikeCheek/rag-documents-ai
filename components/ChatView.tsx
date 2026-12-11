@@ -27,6 +27,7 @@ import { MessageBubble } from "./MessageBubble";
 import { SourcesDrawer } from "./SourcesDrawer";
 import { VoiceInputButton } from "./VoiceInputButton";
 import { DailyExtractCard } from "./DailyExtract";
+import { ReviewCards } from "./ReviewCards";
 import type { AddToShelfResult } from "./WebSources";
 
 /** Same page, different #fragment = same page (matches lib/web/import.ts). */
@@ -63,6 +64,7 @@ function storedToChatMessage(m: StoredChatMessage): ChatMessage {
     agentOptions: m.agentOptions ?? undefined,
     webSources: m.webSources ?? undefined,
     retrievalCheck: m.retrievalCheck ?? undefined,
+    followUps: m.followUps ?? undefined,
   };
 }
 
@@ -143,6 +145,7 @@ export function ChatView({
     navigateVersion: (group: string, direction: -1 | 1) => void;
     toggleSpeak: (id: string, content: string) => void;
     addToShelf: (source: WebSource) => Promise<AddToShelfResult>;
+    send: (text: string) => void;
   }>(null!);
 
   async function addToShelf(source: WebSource): Promise<AddToShelfResult> {
@@ -166,6 +169,10 @@ export function ChatView({
     }
   }
 
+  const lastAnswerId = useMemo(() => {
+    const last = messages[messages.length - 1];
+    return last?.role === "assistant" ? last.id : null;
+  }, [messages]);
   const lastUserMessageId = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].role === "user") return messages[i].id;
@@ -347,6 +354,7 @@ export function ChatView({
     }
 
     let resolvedChatId = chatId;
+    let followUpsFor: string | null = null;
 
     try {
       const res = await fetch("/api/chat", {
@@ -419,7 +427,8 @@ export function ChatView({
           } else if (event.type === "context") {
             setContext(event.context as ContextUsage);
           } else if (event.type === "done") {
-            update({ isStreaming: false, liveReasoning: undefined });
+            update({ isStreaming: false, liveReasoning: undefined, ...(event.followUps ? { followUpsLoading: true } : {}) });
+            if (event.followUps && event.messageId) followUpsFor = String(event.messageId);
           }
         }
       }
@@ -436,6 +445,22 @@ export function ChatView({
       setIsBusy(false);
       abortControllerRef.current = null;
       if (resolvedChatId) onChatTouched();
+    }
+
+    // Suggested next questions, written after the answer so they never
+    // delay it (lib/rag/follow-ups.ts).
+    if (followUpsFor && resolvedChatId) {
+      try {
+        const res = await fetch(`/api/chats/${encodeURIComponent(resolvedChatId)}/follow-ups`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ messageId: followUpsFor }),
+        });
+        const json = await res.json().catch(() => ({}));
+        update({ followUps: res.ok ? json.followUps ?? [] : [], followUpsLoading: false });
+      } catch {
+        update({ followUps: [], followUpsLoading: false });
+      }
     }
   }
 
@@ -546,7 +571,7 @@ export function ChatView({
     setVersionIndexByGroup((prev) => ({ ...prev, [editGroupId]: target }));
   }
 
-  latest.current = { saveEdit, navigateVersion, toggleSpeak, addToShelf };
+  latest.current = { saveEdit, navigateVersion, toggleSpeak, addToShelf, send };
 
   return (
     <div className="flex-1 flex min-w-0">
@@ -608,6 +633,8 @@ export function ChatView({
                     onToggleSpeak={() => latest.current.toggleSpeak(m.id, m.content)}
                     isOnShelf={isOnShelf}
                     onAddToShelf={(source) => latest.current.addToShelf(source)}
+                    showFollowUps={m.id === lastAnswerId && !isBusy}
+                    onFollowUp={(question) => latest.current.send(question)}
                   />
                 );
               })}
@@ -760,6 +787,7 @@ function EmptyState({
         </div>
       )}
       {hasDocuments && <DailyExtractCard onAsk={onAskExtract} />}
+      {hasDocuments && <ReviewCards />}
     </div>
   );
 }

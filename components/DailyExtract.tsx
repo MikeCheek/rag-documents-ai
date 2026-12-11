@@ -110,6 +110,10 @@ export function DailyExtractCard({ onAsk }: { onAsk: (question: string, document
         </blockquote>
       )}
 
+      {extract.reviewLater && (
+        <p className="mt-3 text-xs text-paper-400">This passage comes back tomorrow as a review question.</p>
+      )}
+
       <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="text-xs text-paper-400 min-w-0 truncate" title={extract.documentName}>
           {extract.documentName}

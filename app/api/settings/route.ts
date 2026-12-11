@@ -111,6 +111,13 @@ export async function PATCH(req: NextRequest) {
       patch.whisperModel = body.whisperModel;
     }
 
+    if (body?.followUps !== undefined) {
+      if (typeof body.followUps !== "boolean") {
+        return NextResponse.json({ error: "followUps must be true or false" }, { status: 400 });
+      }
+      patch.followUps = body.followUps;
+    }
+
     if (Object.keys(patch).length === 0) {
       return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
     }

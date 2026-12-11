@@ -16,6 +16,7 @@ import { logApiCall } from "@/lib/rag/usage";
 import { stripThink } from "@/lib/rag/think";
 import { joinHyphenated } from "@/lib/rag/document-text";
 import { guideDocumentIds } from "@/lib/docs/guide";
+import { createReviewCard } from "./review";
 
 /** Hour of the day, in the user's time zone, from which it's prepared. */
 export const PREPARE_FROM_HOUR = 6;
@@ -37,6 +38,8 @@ export type DailyExtract = {
   documentName: string;
   chunkIndex: number | null;
   section: string | null;
+  /** Whether it comes back later as a review card. */
+  reviewLater: boolean;
 };
 
 // ---------------------------------------------------------------- the clock
@@ -234,23 +237,38 @@ const PROMPT = `You turn one passage from the user's own document library into a
 
 TITLE: the passage's main idea as a short title, at most 8 words.
 EXPLANATION: 2–4 sentences in plain words: what the passage says, and why it matters or where it applies. Stick to the passage and well-established knowledge; don't invent facts about the document.
-QUESTION: one short question that makes the reader think about the idea or apply it.`;
+QUESTION: one short question that makes the reader think about the idea or apply it.
+RECALL: one question whose answer is stated in the passage, to check later whether the reader remembers it. It must make sense on its own, without the passage: name the subject instead of saying "the passage" or "the author".
+ANSWER: that answer in one or two sentences, taken from the passage.`;
 
 /** Splits the model's reply into its three parts, tolerating format drift. */
-export function parseExtractReply(reply: string): { title: string; explanation: string; question: string | null } | null {
+export function parseExtractReply(reply: string): {
+  title: string;
+  explanation: string;
+  question: string | null;
+  recallQuestion: string | null;
+  recallAnswer: string | null;
+} | null {
   const text = stripThink(reply).replace(/\*\*/g, "").replace(/^#+\s*/gm, "");
   const field = (name: string, next: string[]) => {
     const stop = next.length ? `(?=\\n\\s*(?:${next.join("|")}):|$)` : "$";
     return text.match(new RegExp(`${name}:\\s*([\\s\\S]*?)${stop}`, "i"))?.[1]?.replace(/\s+/g, " ").trim() || null;
   };
-  const title = field("TITLE", ["EXPLANATION", "QUESTION"]);
-  const explanation = field("EXPLANATION", ["QUESTION", "TITLE"]);
-  const question = field("QUESTION", ["TITLE", "EXPLANATION"]);
+  const all = ["TITLE", "EXPLANATION", "QUESTION", "RECALL", "ANSWER"];
+  const others = (name: string) => all.filter((n) => n !== name);
+  const title = field("TITLE", others("TITLE"));
+  const explanation = field("EXPLANATION", others("EXPLANATION"));
+  const question = field("QUESTION", others("QUESTION"));
+  const recallQuestion = field("RECALL", others("RECALL"));
+  const recallAnswer = field("ANSWER", others("ANSWER"));
   if (!explanation) return null;
   return {
     title: (title ?? explanation.split(/(?<=[.!?])\s/)[0]).replace(/^["“]|["”.]$/g, "").slice(0, 90),
     explanation: explanation.slice(0, 1_000),
     question: question ? question.slice(0, 300) : null,
+    // Both or neither: a question without its answer can't be reviewed.
+    recallQuestion: recallQuestion && recallAnswer ? recallQuestion.slice(0, 300) : null,
+    recallAnswer: recallQuestion && recallAnswer ? recallAnswer.slice(0, 600) : null,
   };
 }
 
@@ -355,11 +373,12 @@ async function prepare(day: string) {
   }
 
   try {
-    const { title, explanation, question } = await explain(candidate, passage);
+    const { title, explanation, question, recallQuestion, recallAnswer } = await explain(candidate, passage);
     await db
       .update(dailyExtractsTable)
-      .set({ status: "ready", title, explanation, question, error: null })
+      .set({ status: "ready", title, explanation, question, recallQuestion, recallAnswer, error: null })
       .where(eq(dailyExtractsTable.day, day));
+    await createReviewCard(day);
     console.log(`Daily extract for ${day}: "${title}" from ${candidate.documentName}.`);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -403,6 +422,7 @@ export async function readDailyExtract(day: string): Promise<{ extract: DailyExt
       documentName: row.documentName,
       chunkIndex: row.chunkIndex,
       section: row.section,
+      reviewLater: !!row.recallQuestion,
     },
   };
 }

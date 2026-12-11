@@ -183,6 +183,7 @@ export const chatMessagesTable = pgTable(
     agentOptions: jsonb("agent_options"), // { deepThinking: boolean; deepResearch: boolean } — agent mode
     webSources: jsonb("web_sources"), // WebSource[] | null — web pages found/read in agent mode
     retrievalCheck: jsonb("retrieval_check"), // RetrievalCheck | null — RAG mode, lib/rag/sufficiency.ts
+    followUps: jsonb("follow_ups").$type<string[]>(), // suggested next questions, lib/rag/follow-ups.ts
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => ({
@@ -311,6 +312,8 @@ export const settingsTable = pgTable("settings", {
   whisperModel: text("whisper_model").notNull().default("Xenova/whisper-tiny.en"),
   // The browser's IANA time zone (0022_daily_extracts.sql), for "today".
   timezone: text("timezone"),
+  // Suggested follow-up questions under answers (lib/rag/follow-ups.ts).
+  followUps: boolean("follow_ups").notNull().default(true),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
@@ -326,11 +329,36 @@ export const dailyExtractsTable = pgTable("daily_extracts", {
   title: text("title"),
   explanation: text("explanation"),
   question: text("question"),
+  // For later review (lib/daily/review.ts): a question the passage answers.
+  recallQuestion: text("recall_question"),
+  recallAnswer: text("recall_answer"),
   status: text("status").notNull().default("pending"), // pending | ready | failed
   error: text("error"),
   attempts: integer("attempts").notNull().default(0),
   attemptedAt: timestamp("attempted_at"),
   dismissedAt: timestamp("dismissed_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+// Spaced review of the daily extracts (lib/daily/review.ts).
+export const reviewCardsTable = pgTable("review_cards", {
+  id: serial("id").primaryKey(),
+  extractDay: date("extract_day", { mode: "string" })
+    .notNull()
+    .unique()
+    .references(() => dailyExtractsTable.day, { onDelete: "cascade" }),
+  documentId: uuid("document_id").references(() => documentsTable.id, { onDelete: "set null" }),
+  documentName: text("document_name").notNull(),
+  chunkIndex: integer("chunk_index"),
+  passage: text("passage").notNull(),
+  question: text("question").notNull(),
+  answer: text("answer").notNull(),
+  step: integer("step").notNull().default(0),
+  dueDay: date("due_day", { mode: "string" }).notNull(),
+  reviews: integer("reviews").notNull().default(0),
+  lapses: integer("lapses").notNull().default(0),
+  lastResult: text("last_result"), // got | missed
+  lastReviewedAt: timestamp("last_reviewed_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

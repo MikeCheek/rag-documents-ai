@@ -12,7 +12,7 @@ import { ChartBlock } from "./rich/ChartBlock";
 import { MermaidDiagram } from "./rich/MermaidDiagram";
 import { CodeBlock } from "./rich/CodeBlock";
 import "highlight.js/styles/github-dark.css";
-import { AlertTriangle, Bot, BookOpen, Clock, Copy, Check, Pencil, ChevronLeft, ChevronRight, Library, Shrink } from "lucide-react";
+import { AlertTriangle, CornerDownRight, Bot, BookOpen, Clock, Copy, Check, Pencil, ChevronLeft, ChevronRight, Library, Shrink } from "lucide-react";
 import type { AgentOptions, ChatMessage, CitationCheck, RetrievalCheck, Source, WebSource } from "@/types";
 import { normalizeMathDelimiters } from "@/lib/markdown";
 import { PipelineStatus } from "./PipelineStatus";
@@ -190,9 +190,14 @@ function MessageBubbleView({
   onToggleSpeak,
   isOnShelf,
   onAddToShelf,
+  showFollowUps,
+  onFollowUp,
 }: {
   message: ChatMessage;
   onCiteClick: (index: number) => void;
+  /** Only the latest answer shows its suggested next questions. */
+  showFollowUps?: boolean;
+  onFollowUp?: (question: string) => void;
   isLastUserMessage?: boolean;
   isEditing?: boolean;
   editDisabled?: boolean;
@@ -460,6 +465,14 @@ function MessageBubbleView({
                     <CitationCheckNotice check={message.citationCheck} />
                   )}
 
+                  {showFollowUps && onFollowUp && (
+                    <FollowUps
+                      questions={message.followUps ?? []}
+                      loading={!!message.followUpsLoading}
+                      onPick={onFollowUp}
+                    />
+                  )}
+
                   {!message.isStreaming && (
                     <div
                       className={cn(
@@ -650,6 +663,29 @@ export const MessageBubble = memo(MessageBubbleView, (prev, next) => {
 
 const REMARK_PLUGINS = [remarkGfm, remarkMath, remarkCallouts];
 const REHYPE_PLUGINS: any[] = [rehypeKatex, [rehypeHighlight, { plainText: ["chart", "mermaid"] }]];
+
+/** Suggested next questions, as buttons that ask them. */
+function FollowUps({ questions, loading, onPick }: { questions: string[]; loading: boolean; onPick: (q: string) => void }) {
+  if (!loading && questions.length === 0) return null;
+  return (
+    <div className="mt-4 flex flex-col items-start gap-1.5" aria-label="Suggested follow-up questions" aria-busy={loading}>
+      {loading
+        ? [0, 1, 2].map((i) => (
+            <div key={i} className={cn("h-8 rounded-full bg-ink-800 border border-ink-700 animate-pulse", ["w-64", "w-56", "w-72"][i])} />
+          ))
+        : questions.map((q) => (
+            <button
+              key={q}
+              onClick={() => onPick(q)}
+              className="group/fu flex items-center gap-2 max-w-full rounded-full border border-ink-600 bg-ink-850 px-3 py-1.5 text-left text-sm text-paper-300 hover:border-brass-400/60 hover:text-paper-100 transition-colors"
+            >
+              <CornerDownRight size={13} className="shrink-0 text-paper-400 group-hover/fu:text-brass-300" />
+              <span className="min-w-0">{q}</span>
+            </button>
+          ))}
+    </div>
+  );
+}
 
 const CALLOUT_TITLE: Record<string, string> = {
   note: "Note",

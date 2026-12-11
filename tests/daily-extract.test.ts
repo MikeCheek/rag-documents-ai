@@ -101,6 +101,8 @@ describe("parseExtractReply", () => {
       title: "How plants store sunlight",
       explanation: "Plants turn light into sugar. It feeds nearly all life.",
       question: "What happens to a food chain in a long drought?",
+      recallQuestion: null,
+      recallAnswer: null,
     });
   });
   it("tolerates thinking, bold labels and headings", () => {

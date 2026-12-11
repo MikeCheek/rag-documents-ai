@@ -16,6 +16,16 @@ import { DataManager } from "@/components/settings/DataManager";
 import { VoiceSettings } from "@/components/settings/VoiceSettings";
 import { cn } from "@/lib/utils";
 
+const FOLLOW_UP_OPTIONS: { value: "on" | "off"; label: string; description: string }[] = [
+  {
+    value: "on",
+    label: "On",
+    description:
+      "One short extra model call per answer, made after the answer is complete, so it never slows the answer down.",
+  },
+  { value: "off", label: "Off", description: "No suggestions, and no extra call." },
+];
+
 const QUERY_OPTIONS: { value: QueryOptimizationMode; label: string; description: string }[] = [
   {
     value: "off",
@@ -225,6 +235,20 @@ export default function SettingsPage() {
                         ? 'No COHERE_API_KEY is set — "Cohere" will behave the same as "Local (BM25)" until you add one.'
                         : undefined
                     }
+                  />
+                </section>
+
+                <section>
+                  <h2 className="text-xs text-paper-400 mb-3">Follow-up questions</h2>
+                  <p className="text-xs text-paper-400 mb-3 leading-relaxed">
+                    After each answer, suggest three questions you might ask next, as buttons under the
+                    latest answer.
+                  </p>
+                  <ModeGroup
+                    options={FOLLOW_UP_OPTIONS}
+                    value={settings.followUps ? "on" : "off"}
+                    onChange={(value) => update({ followUps: value === "on" })}
+                    saving={savingKey === "followUps"}
                   />
                 </section>
               </>

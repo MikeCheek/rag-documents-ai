@@ -76,6 +76,10 @@ export type ChatMessage = {
   sources?: Source[];
   webSources?: WebSource[];
   retrievalCheck?: RetrievalCheck | null;
+  /** Suggested next questions: undefined = not asked for, null/[] = none. */
+  followUps?: string[] | null;
+  /** True while the follow-ups are being written. */
+  followUpsLoading?: boolean;
   rerankMethod?: RerankResultMethod | string;
   agentSteps?: AgentStep[];
   /** Reasoning streaming in for the current round; cleared when the round ends. */
@@ -165,6 +169,8 @@ export type AppSettings = AppLimits & {
   localLlm: { baseUrl: string; model: string } | null;
   searxngBaseUrl: string | null;
   whisperModel: string;
+  /** Suggest follow-up questions under answers: one short extra call each. */
+  followUps: boolean;
 };
 
 // Per-conversation agent controls, sent by the client and persisted on the
@@ -259,6 +265,7 @@ export type StoredChatMessage = {
   agentOptions?: AgentOptions | null;
   webSources?: WebSource[] | null;
   retrievalCheck?: RetrievalCheck | null;
+  followUps?: string[] | null;
   createdAt: string;
 };
 

@@ -243,7 +243,11 @@ export async function POST(req: NextRequest) {
 
         send({ type: "usage", apiCallCount: llmCallCount, durationMs });
         await sendContext(activeChatId, settings);
-        send({ type: "done" });
+        send({
+          type: "done",
+          messageId: assistantMessage.id,
+          followUps: settings.followUps && !!finalContent && !wasStopped,
+        });
         return;
       }
 
@@ -426,7 +430,11 @@ export async function POST(req: NextRequest) {
 
       send({ type: "usage", apiCallCount: llmCallCount, durationMs });
       await sendContext(activeChatId, settings);
-      send({ type: "done" });
+      send({
+        type: "done",
+        messageId: assistantMessage.id,
+        followUps: settings.followUps && !!answer && !req.signal.aborted,
+      });
     } catch (err: any) {
       const stopped = req.signal.aborted;
       // A stop that lands before either branch's own graceful-abort

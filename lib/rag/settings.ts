@@ -32,6 +32,7 @@ export async function getSettings(): Promise<AppSettings> {
       localLlm: row.localLlm,
       searxngBaseUrl: row.searxngBaseUrl,
       whisperModel: row.whisperModel,
+      followUps: row.followUps,
       queryOptimization: row.queryOptimization as QueryOptimizationMode,
       rerankMethod: row.rerankMethod as RerankMode,
     };
@@ -51,6 +52,7 @@ export async function getSettings(): Promise<AppSettings> {
     localLlm: null,
     searxngBaseUrl: process.env.SEARXNG_BASE_URL?.trim() || null,
     whisperModel: DEFAULT_WHISPER_MODEL,
+    followUps: true,
   };
 
   await db.insert(settingsTable).values({ id: 1, ...seed }).onConflictDoNothing();

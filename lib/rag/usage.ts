@@ -19,7 +19,9 @@ export async function logApiCall(
     | "summary"
     | "retrieval_check"
     | "review"
-    | "daily_extract",
+    | "daily_extract"
+    | "follow_ups"
+    | "describe_image",
   options: { count?: number; tokensUsed?: number } = {}
 ) {
   try {
