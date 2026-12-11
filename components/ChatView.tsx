@@ -130,7 +130,20 @@ export function ChatView({
       ),
     [documents]
   );
-  const isOnShelf = (url: string) => shelfUrls.has(normalizeUrl(url));
+  // Stable while the Shelf doesn't change: messages are memoized
+  // (MessageBubble) and re-render when this does.
+  const isOnShelf = useCallback((url: string) => shelfUrls.has(normalizeUrl(url)), [shelfUrls]);
+
+  // Messages are memoized (MessageBubble) and don't re-render when only
+  // their callbacks change, as they do on every keystroke. So the
+  // callbacks that read this component's state go through this ref, which
+  // always holds the latest versions.
+  const latest = useRef<{
+    saveEdit: (id: string, text: string) => void | Promise<void>;
+    navigateVersion: (group: string, direction: -1 | 1) => void;
+    toggleSpeak: (id: string, content: string) => void;
+    addToShelf: (source: WebSource) => Promise<AddToShelfResult>;
+  }>(null!);
 
   async function addToShelf(source: WebSource): Promise<AddToShelfResult> {
     try {
@@ -533,6 +546,8 @@ export function ChatView({
     setVersionIndexByGroup((prev) => ({ ...prev, [editGroupId]: target }));
   }
 
+  latest.current = { saveEdit, navigateVersion, toggleSpeak, addToShelf };
+
   return (
     <div className="flex-1 flex min-w-0">
       <div className="flex-1 flex flex-col min-w-0">
@@ -580,19 +595,19 @@ export function ChatView({
                     editDisabled={isBusy}
                     onStartEdit={() => setEditingMessageId(m.id)}
                     onCancelEdit={() => setEditingMessageId(null)}
-                    onSaveEdit={(text) => saveEdit(m.id, text)}
+                    onSaveEdit={(text) => latest.current.saveEdit(m.id, text)}
                     versionCount={versions?.length}
                     versionIndex={versionIndex}
                     onPrevVersion={
-                      m.editGroupId ? () => navigateVersion(m.editGroupId!, -1) : undefined
+                      m.editGroupId ? () => latest.current.navigateVersion(m.editGroupId!, -1) : undefined
                     }
                     onNextVersion={
-                      m.editGroupId ? () => navigateVersion(m.editGroupId!, 1) : undefined
+                      m.editGroupId ? () => latest.current.navigateVersion(m.editGroupId!, 1) : undefined
                     }
                     isSpeaking={speakingMessageId === m.id}
-                    onToggleSpeak={() => toggleSpeak(m.id, m.content)}
+                    onToggleSpeak={() => latest.current.toggleSpeak(m.id, m.content)}
                     isOnShelf={isOnShelf}
-                    onAddToShelf={addToShelf}
+                    onAddToShelf={(source) => latest.current.addToShelf(source)}
                   />
                 );
               })}

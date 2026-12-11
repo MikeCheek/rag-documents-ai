@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useMemo, useRef, useState } from "react";
+import { createContext, memo, useContext, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
 import remarkMath from "remark-math";
@@ -173,7 +173,7 @@ function AgentStageLine({ stage, detail }: { stage: string; detail?: string }) {
   return <p className="text-sm text-paper-400 font-mono animate-pulse">{label}</p>;
 }
 
-export function MessageBubble({
+function MessageBubbleView({
   message,
   onCiteClick,
   isLastUserMessage,
@@ -628,6 +628,25 @@ const MARKDOWN_COMPONENTS: Components = {
     );
   },
 };
+
+/**
+ * Messages only re-render when something they show changes. Typing in the
+ * prompt box re-renders the chat on every keystroke, and re-parsing every
+ * answer's markdown (math, code highlighting, diagrams) each time made
+ * typing lag by most of a second on a phone. Callbacks are ignored: the
+ * chat passes new ones each render but routes them to its latest state,
+ * so an older one still does the right thing. isOnShelf is compared,
+ * since what it returns is shown.
+ */
+export const MessageBubble = memo(MessageBubbleView, (prev, next) => {
+  for (const key of Object.keys({ ...prev, ...next }) as (keyof typeof prev)[]) {
+    const a = prev[key];
+    const b = next[key];
+    if (typeof a === "function" && typeof b === "function" && key !== "isOnShelf") continue;
+    if (!Object.is(a, b)) return false;
+  }
+  return true;
+});
 
 const REMARK_PLUGINS = [remarkGfm, remarkMath, remarkCallouts];
 const REHYPE_PLUGINS: any[] = [rehypeKatex, [rehypeHighlight, { plainText: ["chart", "mermaid"] }]];
