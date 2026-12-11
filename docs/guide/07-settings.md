@@ -56,6 +56,13 @@ when answers come from a local model, since local models here can't read
 images. With a free model, the other free vision models are tried in turn
 when it's busy. Needs `OPENROUTER_API_KEY`.
 
+### Notifications
+
+Turn on phone notifications for the current device, send a test, and
+choose what to be notified about: documents you added being ready, and
+Today's extract with the review cards due, from a chosen hour. See
+[Using it from a phone](09-running-and-maintenance.md#notifications).
+
 ## Agent
 
 - **Tool limit per message**: 1 to 20, default 6. Every tool round is a

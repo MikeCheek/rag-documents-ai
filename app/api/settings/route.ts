@@ -118,6 +118,21 @@ export async function PATCH(req: NextRequest) {
       patch.followUps = body.followUps;
     }
 
+    for (const key of ["notifyDocuments", "notifyDaily"] as const) {
+      if (body?.[key] !== undefined) {
+        if (typeof body[key] !== "boolean") {
+          return NextResponse.json({ error: `${key} must be true or false` }, { status: 400 });
+        }
+        patch[key] = body[key];
+      }
+    }
+    if (body?.notifyHour !== undefined) {
+      if (!Number.isInteger(body.notifyHour) || body.notifyHour < 0 || body.notifyHour > 23) {
+        return NextResponse.json({ error: "notifyHour must be an hour from 0 to 23" }, { status: 400 });
+      }
+      patch.notifyHour = body.notifyHour;
+    }
+
     if (body?.visionModel !== undefined) {
       const model = typeof body.visionModel === "string" ? body.visionModel.trim() : "";
       if (!model || model.length > 200 || /\s/.test(model)) {

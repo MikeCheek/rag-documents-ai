@@ -68,7 +68,8 @@ server, such as llama.cpp, LM Studio or Local AI Lab).
   answer says what your documents don't cover instead of filling the gap.
 - Each answer shows its mode, number of LLM calls and time taken.
 - **Background work** (indexing, summaries, re-embedding) shows in the top
-  bar while it runs, with details on click.
+  bar while it runs, with details on click. So does a local model that
+  stopped responding, with what to do about it.
 
 ![A question limited to 3 documents with "Search in", answered by Agent mode](docs/screenshots/search-in.png)
 
@@ -237,6 +238,15 @@ color, and clicking a point shows its text.
   the top bar show the same thing at a glance.
 - How often each passage and each tool gets used.
 - Time per pipeline stage, with a 14-day trend.
+
+### On your phone: sharing and notifications
+
+- **Share to the Reading Room**: with the app installed on Android, it
+  appears in the share menu. Share a PDF, a photo or a link from any app
+  and it's added to the Shelf.
+- **Notifications**, even with the app closed: when a document you added
+  is ready, and each morning with Today's extract and the review cards due.
+  Turned on per device under Method → General.
 
 ### The Method: settings
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationSettings } from "@/components/settings/NotificationSettings";
 import { VisionModelSettings } from "@/components/settings/VisionModelSettings";
 import { SkeletonBar } from "@/components/Skeleton";
 import { useEffect, useState } from "react";
@@ -264,6 +265,20 @@ export default function SettingsPage() {
                     value={settings.visionModel}
                     saving={savingKey === "visionModel"}
                     onSave={(model) => update({ visionModel: model })}
+                  />
+                </section>
+
+                <section>
+                  <h2 className="text-xs text-paper-400 mb-3">Notifications</h2>
+                  <p className="text-xs text-paper-400 mb-3 leading-relaxed">
+                    Notifications on your phone, even with the app closed. Turn them on from each device that
+                    should get them; the choices below apply to all of them.
+                  </p>
+                  <NotificationSettings
+                    notifyDocuments={settings.notifyDocuments}
+                    notifyDaily={settings.notifyDaily}
+                    notifyHour={settings.notifyHour}
+                    onSave={(patch) => update(patch)}
                   />
                 </section>
               </>

@@ -184,6 +184,10 @@ export type AppSettings = AppLimits & {
   followUps: boolean;
   /** OpenRouter model that describes images (Shelf uploads, chat attachments). */
   visionModel: string;
+  /** Phone notifications (lib/notify): documents finished, and the morning extract from notifyHour. */
+  notifyDocuments: boolean;
+  notifyDaily: boolean;
+  notifyHour: number;
 };
 
 export type MessageAttachment = {

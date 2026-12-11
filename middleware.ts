@@ -21,7 +21,7 @@ export const config = {
 const PUBLIC_PATHS = new Set(["/login", "/api/auth/login", "/api/auth/logout"]);
 // The app's icons and manifest: a phone fetches them when adding the app to
 // its home screen, possibly from the login page. They hold nothing private.
-const PUBLIC_ASSETS = new Set(["/manifest.webmanifest", "/icon.svg", "/apple-icon.png"]);
+const PUBLIC_ASSETS = new Set(["/manifest.webmanifest", "/icon.svg", "/apple-icon.png", "/sw.js"]);
 
 let warned = false;
 

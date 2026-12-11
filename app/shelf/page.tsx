@@ -30,6 +30,14 @@ export default function ShelfPage() {
     [allDocuments]
   );
   const [loaded, setLoaded] = useState(false);
+  // What happened to something shared to the app from a phone (app/share/route.ts).
+  const [shareNotice, setShareNotice] = useState<{ added: number; error: string | null } | null>(null);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has("shared") && !params.has("shareError")) return;
+    setShareNotice({ added: Number(params.get("shared") ?? 0), error: params.get("shareError") });
+    window.history.replaceState(null, "", "/shelf");
+  }, []);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [typeFilter, setTypeFilter] = useState<string>("all");
@@ -218,6 +226,24 @@ export default function ShelfPage() {
                 } ready.`}
           </p>
         </div>
+
+        {shareNotice && (
+          <div
+            className={cn(
+              "mb-4 flex items-start gap-3 rounded-xl border px-4 py-3 text-sm",
+              shareNotice.added > 0 ? "border-teal-500/40 text-teal-300" : "border-rust-500/50 text-rust-400"
+            )}
+          >
+            <p className="flex-1 leading-relaxed">
+              {shareNotice.added > 0 &&
+                `Added ${shareNotice.added === 1 ? "1 document" : `${shareNotice.added} documents`} from your share: indexing below. `}
+              {shareNotice.error}
+            </p>
+            <button type="button" onClick={() => setShareNotice(null)} className="text-paper-400 hover:text-paper-200" aria-label="Dismiss">
+              ✕
+            </button>
+          </div>
+        )}
 
         <div className="mb-8">
           <UploadZone onDocumentUpdate={handleDocumentUpdate} />

@@ -35,6 +35,9 @@ export async function getSettings(): Promise<AppSettings> {
       whisperModel: row.whisperModel,
       followUps: row.followUps,
       visionModel: row.visionModel,
+      notifyDocuments: row.notifyDocuments,
+      notifyDaily: row.notifyDaily,
+      notifyHour: row.notifyHour,
       queryOptimization: row.queryOptimization as QueryOptimizationMode,
       rerankMethod: row.rerankMethod as RerankMode,
     };
@@ -56,6 +59,9 @@ export async function getSettings(): Promise<AppSettings> {
     whisperModel: DEFAULT_WHISPER_MODEL,
     followUps: true,
     visionModel: DEFAULT_VISION_MODEL,
+    notifyDocuments: true,
+    notifyDaily: true,
+    notifyHour: 8,
   };
 
   await db.insert(settingsTable).values({ id: 1, ...seed }).onConflictDoNothing();

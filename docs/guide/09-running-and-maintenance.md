@@ -100,6 +100,41 @@ app's sign-in still applies. The setting survives restarts; `tailscale
 serve --https=443 off` turns it off. The computer, Docker (and the local
 model, if you use one) must be running.
 
+To have it working right after the computer starts, run `tailscale set
+--unattended=true` once, so Tailscale connects before anyone signs in to
+Windows. Docker Desktop itself starts when you sign in, so the address
+answers from then on.
+
+### Sharing to the app
+
+With the app installed on an Android phone, **Reading Room** appears in
+the share menu of other apps:
+
+- **A file** (PDF, Word, text, Markdown, CSV, or a photo or screenshot) is
+  added to the Shelf like an upload.
+- **A link** (from the browser, a news app, a message) is added like
+  **Add to shelf** on a web source: the page's article text, or the PDF if
+  the link is one.
+
+The Shelf then opens and shows the new document being indexed, or why it
+couldn't be added.
+
+### Notifications
+
+Under **Method → General → Notifications**, **Turn on for this device**
+lets the app notify the phone even when it's closed:
+
+- **A document you added is ready** (or couldn't be added), for example
+  after sharing it from the phone. Tapping opens it in the reader.
+- **Today's extract and the review cards due**, once a day from the hour
+  you choose (08:00 by default), if the extract is ready and you haven't
+  dismissed it.
+
+Turn them on from each device that should get them; **Send a test**
+checks. They need the app opened over HTTPS, as with the Tailscale
+address. The messages go through Google's push service, encrypted so that
+only your phone can read them. The app's own guides never trigger one.
+
 ## Security checklist
 
 - Set `APP_PASSWORD` whenever anyone but you can reach the app. Sessions

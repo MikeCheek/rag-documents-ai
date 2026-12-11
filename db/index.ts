@@ -19,6 +19,8 @@ import {
   dailyExtractsTable,
   reviewCardsTable,
   guideDocumentsTable,
+  pushKeysTable,
+  pushSubscriptionsTable,
 } from "./schema";
 
 const schema = {
@@ -40,6 +42,8 @@ const schema = {
   dailyExtracts: dailyExtractsTable,
   reviewCards: reviewCardsTable,
   guideDocuments: guideDocumentsTable,
+  pushKeys: pushKeysTable,
+  pushSubscriptions: pushSubscriptionsTable,
 };
 
 let _db: ReturnType<typeof drizzle<typeof schema>> | null = null;
@@ -81,4 +85,6 @@ export {
   dailyExtractsTable,
   reviewCardsTable,
   guideDocumentsTable,
+  pushKeysTable,
+  pushSubscriptionsTable,
 };

@@ -57,7 +57,8 @@ export function BackgroundWork() {
     return () => document.removeEventListener("pointerdown", onDown);
   }, [open]);
 
-  if (!work || (!busy && work.failedRecently === 0)) return null;
+  const modelProblem = work?.localModel ?? null;
+  if (!work || (!busy && work.failedRecently === 0 && !modelProblem)) return null;
 
   const total = work.groups.reduce((n, g) => n + g.pending, 0);
   const waiting = work.groups.reduce((n, g) => n + g.waitingForModel, 0);
@@ -72,26 +73,42 @@ export function BackgroundWork() {
         title="Background work"
         className={cn(
           "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors",
-          busy
+          modelProblem
+            ? "border-rust-500/50 text-rust-400"
+            : busy
             ? paused
               ? "border-rust-500/50 text-rust-400"
               : "border-teal-500/40 text-teal-400"
             : "border-brass-400/40 text-brass-300"
         )}
       >
-        {busy ? (
+        {modelProblem ? (
+          <AlertTriangle size={13} />
+        ) : busy ? (
           paused ? <PauseCircle size={13} /> : <Loader2 size={13} className="animate-spin" />
         ) : (
           <AlertTriangle size={13} />
         )}
         <span className="hidden md:inline">
-          {busy ? (work.groups.length === 1 ? describe(work.groups[0].type, total) : `${total} background jobs`) : `${work.failedRecently} failed`}
+          {modelProblem
+            ? "Local model not responding"
+            : busy
+            ? work.groups.length === 1
+              ? describe(work.groups[0].type, total)
+              : `${total} background jobs`
+            : `${work.failedRecently} failed`}
         </span>
-        <span className="md:hidden font-mono">{busy ? total : work.failedRecently}</span>
+        <span className="md:hidden font-mono">{modelProblem ? "!" : busy ? total : work.failedRecently}</span>
       </button>
 
       {open && (
         <div className="absolute right-0 top-full mt-2 w-80 rounded-xl border border-ink-600 bg-ink-850 p-3 shadow-xl z-40 text-xs">
+          {modelProblem && (
+            <div className="mb-3 pb-3 border-b border-ink-600">
+              <p className="text-rust-400 text-sm mb-1">Local model not responding</p>
+              <p className="text-paper-300 leading-relaxed">{modelProblem.message}</p>
+            </div>
+          )}
           <p className="text-paper-200 text-sm mb-2">Background work</p>
           {work.groups.length === 0 && <p className="text-paper-400">Nothing running.</p>}
           <ul className="flex flex-col gap-2.5">

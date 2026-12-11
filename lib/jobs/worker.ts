@@ -1,3 +1,4 @@
+import { notifyDocumentFinished, notifyMorningIfDue } from "@/lib/notify/events";
 import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb, documentsTable } from "@/db";
 import { describeError } from "@/lib/db-errors";
@@ -53,6 +54,7 @@ export async function runNextJob(): Promise<boolean> {
   try {
     await processJob(job);
     await completeJob(job.id);
+    if (job.type === "ingest") void notifyDocumentFinished(job.documentId, null);
   } catch (err) {
     if (err instanceof JobDeferred) {
       await deferJob(job, err.message);
@@ -70,6 +72,7 @@ export async function runNextJob(): Promise<boolean> {
           : { status: "failed", stage: null, error: message }
       )
       .where(eq(documentsTable.id, job.documentId));
+    if (!willRetry && job.type === "ingest") void notifyDocumentFinished(job.documentId, message);
   }
   return true;
 }
@@ -240,6 +243,7 @@ export function startWorker() {
         if (Date.now() - dailyCheckedAt > DAILY_CHECK_MS) {
           dailyCheckedAt = Date.now();
           await prepareIfMorning();
+          await notifyMorningIfDue().catch((err) => console.error("Morning notification failed:", describeError(err)));
         }
         const didWork = await runNextJob();
         if (!didWork) await sleep(IDLE_POLL_MS);

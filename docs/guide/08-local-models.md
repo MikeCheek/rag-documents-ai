@@ -90,6 +90,23 @@ it's stopped ("start on request"), using the last settings that loaded.
 The first answer then waits for the model to load, from about a minute to
 a few minutes.
 
+### When the model freezes
+
+The Lab checks its model with a 1-token request when it has been quiet for
+a couple of minutes, or when one request has run for 5 minutes. After two
+failed checks in a row:
+
+- if the GPU still answers, the Lab restarts the model with the same
+  settings (at most 3 times in 10 minutes);
+- if the GPU driver itself has frozen, a restart can't help: the Lab stops
+  the model and says to press **Win+Ctrl+Shift+B** on the PC (which resets
+  the graphics driver) or restart Windows.
+
+The Reading Room shows either case in its top bar as **Local model not
+responding**, with the Lab's message, so a frozen model doesn't go
+unnoticed while answers and summaries wait. Background model calls give up
+after 5 minutes, so one frozen model can't hold up uploads.
+
 ### Speed and GPU memory
 
 Speed depends mostly on how much of the model fits on the GPU (the "GPU

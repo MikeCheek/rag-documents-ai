@@ -316,6 +316,10 @@ export const settingsTable = pgTable("settings", {
   // Suggested follow-up questions under answers (lib/rag/follow-ups.ts).
   followUps: boolean("follow_ups").notNull().default(true),
   visionModel: text("vision_model").notNull().default("meta/muse-ember-1.1:free"),
+  // Phone notifications (lib/notify/push.ts)
+  notifyDocuments: boolean("notify_documents").notNull().default(true),
+  notifyDaily: boolean("notify_daily").notNull().default(true),
+  notifyHour: integer("notify_hour").notNull().default(8),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
@@ -339,6 +343,24 @@ export const dailyExtractsTable = pgTable("daily_extracts", {
   attempts: integer("attempts").notNull().default(0),
   attemptedAt: timestamp("attempted_at"),
   dismissedAt: timestamp("dismissed_at"),
+  notifiedAt: timestamp("notified_at"), // the morning notification went out
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+// Web Push (lib/notify/push.ts): this server's keys, kept apart from
+// settings so the private key never reaches a browser.
+export const pushKeysTable = pgTable("push_keys", {
+  id: integer("id").primaryKey().default(1),
+  publicKey: text("public_key").notNull(),
+  privateKey: text("private_key").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const pushSubscriptionsTable = pgTable("push_subscriptions", {
+  endpoint: text("endpoint").primaryKey(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  device: text("device"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

@@ -10,6 +10,38 @@ export default function manifest(): MetadataRoute.Manifest {
     display: "standalone",
     background_color: "#10141C",
     theme_color: "#141926",
+    // "Share → Reading Room" on Android adds files and links to the Shelf (app/share/route.ts).
+    // Next.js's type predates the Web Share Target spec used here.
+    share_target: {
+      action: "/share",
+      method: "POST",
+      enctype: "multipart/form-data",
+      params: {
+        title: "title",
+        text: "text",
+        url: "url",
+        files: [
+          {
+            name: "files",
+            accept: [
+              "application/pdf",
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+              "text/plain",
+              "text/markdown",
+              "text/csv",
+              "image/png",
+              "image/jpeg",
+              "image/webp",
+              ".pdf",
+              ".docx",
+              ".txt",
+              ".md",
+              ".csv",
+            ],
+          },
+        ],
+      },
+    } as unknown as MetadataRoute.Manifest["share_target"],
     icons: [
       { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
       { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
