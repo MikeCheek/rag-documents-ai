@@ -2,6 +2,7 @@ import { getLlmClient } from "./clients";
 import { stripThink } from "./think";
 import type { AppSettings } from "@/types";
 import { logApiCall } from "./usage";
+import { parseQueryLines } from "./decompose";
 
 const SYSTEM_PROMPT = `You are part of a RAG (Retrieval-Augmented Generation) system. Rewrite the user's message into a short, self-contained search query optimized for retrieving relevant passages from a document knowledge base.
 
@@ -10,8 +11,9 @@ Guidelines:
 2. Remove filler words; keep key concepts, entities, and technical terms.
 3. Keep it concise (usually under 20 words).
 4. Preserve the original intent.
+5. If the message asks about two or three clearly distinct things (a comparison such as "GANs vs VAEs", or several separate questions), write one query per thing, one per line, at most 3. Otherwise write a single line.
 
-Output only the rewritten query, nothing else.`;
+Output only the query or queries, nothing else.`;
 
 export async function getOptimizedQuery(
   query: string,
@@ -19,7 +21,7 @@ export async function getOptimizedQuery(
   summary: string | null | undefined,
   settings: AppSettings,
   abortSignal?: AbortSignal
-): Promise<string> {
+): Promise<string[]> {
   const llm = getLlmClient(settings);
 
   const recentHistory = history.slice(-4);
@@ -44,5 +46,7 @@ export async function getOptimizedQuery(
     tokensUsed: response.usage?.total_tokens,
   });
 
-  return stripThink(response.choices[0]?.message?.content ?? "") || query;
+  // One line per query; several when the question is about distinct things.
+  const lines = parseQueryLines(stripThink(response.choices[0]?.message?.content ?? ""));
+  return lines.length ? lines : [query];
 }
