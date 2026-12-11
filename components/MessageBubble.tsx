@@ -11,6 +11,7 @@ import { remarkCallouts } from "@/lib/rich/callouts";
 import { ChartBlock } from "./rich/ChartBlock";
 import { MermaidDiagram } from "./rich/MermaidDiagram";
 import { CodeBlock } from "./rich/CodeBlock";
+import { SandboxFigures } from "./rich/SandboxFigures";
 import "highlight.js/styles/github-dark.css";
 import { AlertTriangle, CornerDownRight, Bot, BookOpen, Clock, Copy, Check, Pencil, ChevronLeft, ChevronRight, Library, Shrink } from "lucide-react";
 import type { AgentOptions, ChatMessage, CitationCheck, RetrievalCheck, Source, WebSource } from "@/types";
@@ -451,6 +452,8 @@ function MessageBubbleView({
                       })}
                     </div>
                   )}
+
+                  {isAgent && message.agentSteps && !message.isStreaming && <SandboxFigures steps={message.agentSteps} />}
 
                   {isAgent && message.webSources && message.webSources.length > 0 && onAddToShelf && (
                     <WebSources

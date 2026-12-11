@@ -65,7 +65,16 @@ export type AgentStep =
   /** The model's own reasoning for one round (Deep thinking / Deep research). */
   | { type: "reasoning"; content: string }
   | { type: "tool_call"; id: string; name: string; arguments: Record<string, unknown> }
-  | { type: "tool_result"; id: string; name: string; result: string; success: boolean; durationMs: number };
+  | {
+      type: "tool_result";
+      id: string;
+      name: string;
+      result: string;
+      success: boolean;
+      durationMs: number;
+      /** run_python's figures: PNG, base64. */
+      figures?: string[];
+    };
 
 export type ChatMessage = {
   id: string;

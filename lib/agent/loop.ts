@@ -84,6 +84,7 @@ type ToolOutcome = {
   sources?: Source[];
   webSources?: WebSource[];
   rerankMethod?: RerankResultMethod;
+  figures?: string[];
 };
 
 // Accumulates sources across every search_documents call in a single turn
@@ -499,6 +500,7 @@ async function runAgentTurn(
         result: JSON.stringify(resultForModel).slice(0, 4000),
         success: outcome.success,
         durationMs,
+        ...(outcome.figures?.length && !cached ? { figures: outcome.figures } : {}),
       };
       steps.push(resultStep);
       callbacks.onStep(resultStep);

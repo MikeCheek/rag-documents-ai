@@ -13,6 +13,7 @@ import { guardedRequest } from "./ssrf-guard";
 import { htmlToReadable, looksLikeHtml } from "@/lib/web/readable";
 import { findPdfLink, isPdfUrl } from "@/lib/web/pdf-link";
 import { extractText } from "@/lib/rag/extract-text";
+import { documentAsFile, runForModel, runInSandbox, sandboxUrl } from "./sandbox";
 
 // Every built-in tool follows the OpenAI-compatible function-calling shape,
 // which OpenRouter passes straight through to whichever underlying model is
@@ -63,6 +64,26 @@ export const BUILTIN_TOOL_DEFINITIONS = [
           expression: { type: "string", description: "The arithmetic expression to evaluate." },
         },
         required: ["expression"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "run_python",
+      description:
+        "Run a short Python 3 script in an isolated sandbox (no internet) with numpy, pandas, scipy and matplotlib. Use it whenever an answer needs real computation: statistics, data analysis of a CSV on the Shelf, checking a calculation or formula, simulations, or a chart from data. Pass Shelf documents in `files` (by name, as list_documents shows them); each one is available as data/<file name> (CSV stays CSV; other documents are given as their text). Print everything you need to see: only printed output comes back. matplotlib figures are saved automatically and shown to the user under your answer, so don't call plt.show() or save files. Time limit 30 seconds; nothing persists between runs.",
+      parameters: {
+        type: "object",
+        properties: {
+          code: { type: "string", description: "The complete Python script to run." },
+          files: {
+            type: "array",
+            items: { type: "string" },
+            description: "Optional: Shelf documents to make available in data/, by name (a unique part of the name is enough). At most 5.",
+          },
+        },
+        required: ["code"],
       },
     },
   },
@@ -172,7 +193,12 @@ export function getBuiltinToolInfo(settings: AppSettings): BuiltinToolInfo[] {
   return BUILTIN_TOOL_DEFINITIONS.map((t) => ({
     name: t.function.name,
     description: t.function.description,
-    configured: t.function.name === "web_search" ? !!settings.searxngBaseUrl : true,
+    configured:
+      t.function.name === "web_search"
+        ? !!settings.searxngBaseUrl
+        : t.function.name === "run_python"
+          ? !!sandboxUrl()
+          : true,
   }));
 }
 
@@ -185,7 +211,9 @@ export function isBuiltinTool(name: string): boolean {
  *  instance is configured. */
 export function getAvailableBuiltinTools(settings: AppSettings) {
   return BUILTIN_TOOL_DEFINITIONS.filter(
-    (t) => t.function.name !== "web_search" || !!settings.searxngBaseUrl
+    (t) =>
+      (t.function.name !== "web_search" || !!settings.searxngBaseUrl) &&
+      (t.function.name !== "run_python" || !!sandboxUrl())
   );
 }
 
@@ -366,7 +394,26 @@ export type BuiltinToolOutcome = {
   sources?: Source[];
   webSources?: WebSource[];
   rerankMethod?: RerankResultMethod;
+  /** PNG figures (base64) from run_python, shown under the answer. */
+  figures?: string[];
 };
+
+async function execRunPython(args: { code?: unknown; files?: unknown }, context: ToolContext): Promise<BuiltinToolOutcome> {
+  const code = typeof args.code === "string" ? args.code : "";
+  const names = Array.isArray(args.files)
+    ? args.files.filter((f): f is string => typeof f === "string" && f.trim() !== "").slice(0, 5)
+    : [];
+  let ids = names.length ? await resolveDocumentNames(names) : [];
+  // The user's scope for this question applies to files too.
+  if (context.documentIds?.length) {
+    const outside = ids.filter((id) => !context.documentIds!.includes(id));
+    if (outside.length) throw new Error("Only the documents this question is limited to can be used as files.");
+    ids = ids.filter((id) => context.documentIds!.includes(id));
+  }
+  const files = await Promise.all(ids.map(documentAsFile));
+  const run = await runInSandbox(code, files);
+  return { success: run.exitCode === 0 && !run.timedOut, result: runForModel(run), figures: run.figures };
+}
 
 const WEB_SEARCH_TIMEOUT_MS = 10_000;
 const WEB_SEARCH_MAX_SNIPPET_CHARS = 500;
@@ -570,6 +617,8 @@ export async function executeBuiltinTool(
         return { success: true, result: await execListDocuments(context) };
       case "calculator":
         return { success: true, result: execCalculator(args) };
+      case "run_python":
+        return await execRunPython(args, context);
       case "current_datetime":
         return { success: true, result: execCurrentDatetime(args) };
       case "web_search": {
