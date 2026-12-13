@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { simulateReadableStream } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { TimingCollector } from "@/lib/rag/timing";
@@ -14,8 +14,19 @@ vi.mock("@/lib/agent/model-check", () => ({ getContextWindow: async () => null }
 // The Shelf check would load the embedding model and query the database.
 const shelf = { text: null as string | null };
 vi.mock("@/lib/rag/shelf-lookup", () => ({
-  shelfLookup: async () => (shelf.text ? { documentCount: 1, matches: [], text: shelf.text } : null),
+  shelfLookup: async () => (shelf.text ? { documentCount: 1, topSimilarity: null, matches: [], text: shelf.text } : null),
+  isOverviewQuestion: (query: string) => query === "What do my documents cover?",
 }));
+const builtin = { execute: vi.fn() };
+vi.mock("@/lib/agent/tools", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/agent/tools")>();
+  return {
+    ...actual,
+    executeBuiltinTool: (name: string, ...args: unknown[]) => name === "calculator"
+      ? actual.executeBuiltinTool(name, args[0] as never, args[1] as AppSettings)
+      : builtin.execute(name, ...args),
+  };
+});
 vi.mock("@/lib/rag/usage", () => ({ logApiCall: vi.fn(), incrementChunkUsage: vi.fn() }));
 vi.mock("@/lib/agent/memory", () => ({
   listMemories: async () => [],
@@ -102,12 +113,15 @@ function callbacks() {
 
 describe("runAgentLoop", () => {
   beforeEach(() => {
+    vi.stubEnv("AGENT_ROUTER", "off");
+    builtin.execute.mockReset();
     model.current = null;
     mcpState.tools = [];
     mcpState.failures = [];
     mcpState.closed = 0;
     shelf.text = null;
   });
+  afterEach(() => vi.unstubAllEnvs());
 
   it("keeps calls made together in one step within the budget", async () => {
     const call = (id: string) => ({ type: "tool-call", toolCallId: id, toolName: "calculator", input: `{"expression":"${id.length}+1"}` });
@@ -376,5 +390,168 @@ describe("runAgentLoop", () => {
     await expect(runAgentLoop("x", [], null, "chat", settings, cb, new TimingCollector())).rejects.toThrow(
       "upstream 503"
     );
+  });
+});
+
+describe("agent router execution", () => {
+  const webSettings = { ...settings, searxngBaseUrl: "http://localhost:8888" };
+  const passage = {
+    chunkId: 7, documentId: "doc", documentName: "Report", content: "The answer is 42.",
+    similarity: 0.9, relevanceScore: 0.9,
+  };
+
+  beforeEach(() => {
+    shelf.text = null;
+    builtin.execute.mockReset().mockResolvedValue({
+      success: true, sources: [passage], result: { results: [{ index: 8, content: passage.content }] },
+    });
+  });
+
+  async function turn(query: string, config = settings, routingMode: "on" | "off" | "observe" = "on") {
+    return runAgentLoop(query, [], null, "chat", config, callbacks().cb, new TimingCollector(), { routingMode });
+  }
+
+  it("injects prefetched passages with numbered citations and spends the first tool budget on them", async () => {
+    model.current = new MockLanguageModelV4({ doStream: [round(text("t", "42 [1]."), "stop")] });
+    const result = await turn("What does my paper say?", { ...settings, agentMaxSteps: 1 });
+    const first = model.current.doStreamCalls[0];
+    expect(first.toolChoice.type).toBe("none");
+    expect(JSON.stringify(first.prompt)).toContain(passage.content);
+    expect(JSON.stringify(first.prompt)).toMatch(/"index":1/);
+    expect(result.sources).toEqual([passage]);
+    expect(result.steps.filter(step => step.type === "tool_call")).toHaveLength(1);
+    expect(result.route).toMatchObject({ route: "docs", followed: true });
+  });
+
+  it.each([
+    ["Search the web for Rust", "web_search", '{"query":"Rust"}'],
+    ["Read https://example.com/", "fetch_web_page", '{"url":"https://example.com/"}'],
+  ])("restricts the first round for %s and restores all tools", async (query, name, input) => {
+    model.current = new MockLanguageModelV4({ doStream: [
+      round([{ type: "tool-call", toolCallId: "c1", toolName: name, input }], "tool-calls"),
+      round(text("t", "Here is the answer."), "stop"),
+    ] });
+    await turn(query, webSettings);
+    const [first, second] = model.current.doStreamCalls;
+    expect(first.toolChoice.type).toBe("required");
+    expect(first.tools.map((entry: { name: string }) => entry.name)).toEqual([name]);
+    expect(second.tools.some((entry: { name: string }) => entry.name === "calculator")).toBe(true);
+    expect(second.toolChoice.type).toBe("auto");
+  });
+
+  it("prefetches only documents when both is routed with a single tool step", async () => {
+    model.current = new MockLanguageModelV4({ doStream: [round(text("t", "42 [1]."), "stop")] });
+    const result = await turn("Find newer techniques than those in my survey", { ...webSettings, agentMaxSteps: 1 });
+    expect(result.route?.route).toBe("both");
+    expect(result.finalContent).toBe("42 [1].");
+    expect(model.current.doStreamCalls[0].toolChoice.type).toBe("none");
+    expect(builtin.execute.mock.calls.map(call => call[0])).toEqual(["search_documents"]);
+  });
+
+  it("requires the web lookup before showing Shelf evidence when both sources fit the budget", async () => {
+    model.current = new MockLanguageModelV4({ doStream: [
+      round([{ type: "tool-call", toolCallId: "c1", toolName: "web_search", input: '{"query":"new techniques"}' }], "tool-calls"),
+      round(text("t", "Combined answer."), "stop"),
+    ] });
+    const result = await turn("Find newer techniques than those in my survey", { ...webSettings, agentMaxSteps: 2 });
+    const [first, second] = model.current.doStreamCalls;
+    expect(first.toolChoice.type).toBe("required");
+    expect(first.tools.map((entry: { name: string }) => entry.name)).toEqual(["web_search"]);
+    expect(JSON.stringify(first.prompt)).not.toContain(passage.content);
+    expect(JSON.stringify(second.prompt)).toContain(passage.content);
+    expect(second.toolChoice.type).toBe("none");
+    expect(result.route).toMatchObject({ route: "both", firstSource: "both", finished: true });
+  });
+
+  it("records the recommendation without prefetching or forcing tools in observe mode", async () => {
+    model.current = new MockLanguageModelV4({ doStream: [round(text("t", "Answer."), "stop")] });
+    const result = await turn("Find newer techniques than those in my survey", webSettings, "observe");
+    expect(builtin.execute).not.toHaveBeenCalled();
+    expect(model.current.doStreamCalls[0].toolChoice.type).toBe("auto");
+    expect(result.route).toMatchObject({ route: "both", firstSource: "none", mode: "observe" });
+  });
+
+  it("replays saved web evidence without executing the network tool and reports the finished answer", async () => {
+    model.current = new MockLanguageModelV4({ doStream: [
+      round([{ type: "tool-call", toolCallId: "c1", toolName: "web_search", input: '{"query":"Rust"}' }], "tool-calls"),
+      round(text("answer", "Finished answer."), "stop"),
+    ] });
+    const result = await runAgentLoop("Search the web for Rust", [], null, "", webSettings, callbacks().cb,
+      new TimingCollector(), { routingMode: "on", replayEvaluation: { webResults: new Map([["web_search", ["Recorded evidence"]]]) } });
+    expect(builtin.execute).not.toHaveBeenCalled();
+    expect(JSON.stringify(model.current.doStreamCalls[1].prompt)).toContain("Recorded evidence");
+    expect(result.replay).toEqual({ firstSource: "web", finished: true });
+  });
+
+  it("routes an overview through list_documents", async () => {
+    model.current = new MockLanguageModelV4({ doStream: [round(text("t", "Overview."), "stop")] });
+    await turn("What do my documents cover?");
+    expect(builtin.execute.mock.calls[0][0]).toBe("list_documents");
+  });
+
+  it("keeps the first request unchanged for unsure and off", async () => {
+    const run = async (mode: "on" | "off") => {
+      model.current = new MockLanguageModelV4({ doStream: [round(text("t", "Answer."), "stop")] });
+      await turn("Explain recursion", settings, mode);
+      return model.current.doStreamCalls[0];
+    };
+    expect(await run("on")).toEqual(await run("off"));
+    expect(builtin.execute).not.toHaveBeenCalled();
+  });
+
+  it("starts a direct task with non-lookup tools and restores source tools in the next round", async () => {
+    model.current = new MockLanguageModelV4({ doStream: [
+      round([{ type: "tool-call", toolCallId: "c1", toolName: "calculator", input: '{"expression":"1+1"}' }], "tool-calls"),
+      round(text("answer", "Here is an example."), "stop"),
+    ] });
+    const result = await turn("Can you provide examples of addition?", webSettings);
+    const [first, second] = model.current.doStreamCalls;
+    expect(result.route).toMatchObject({ route: "none", firstSource: "none" });
+    expect(first.tools.map((entry: { name: string }) => entry.name)).toContain("calculator");
+    expect(first.tools.map((entry: { name: string }) => entry.name)).not.toContain("search_documents");
+    expect(second.tools.map((entry: { name: string }) => entry.name)).toContain("search_documents");
+  });
+
+  it("builds the forced lookup from the latest relevant question even with oversized older history", async () => {
+    model.current = new MockLanguageModelV4({ doStream: [
+      round([{ type: "tool-call", toolCallId: "c1", toolName: "web_search", input: '{"query":"Rust release"}' }], "tool-calls"),
+      round(text("answer", "Found it."), "stop"),
+    ] });
+    await runAgentLoop("Search the web for Rust releases",
+      [{ role: "user", content: "OLD TEXT ".repeat(20_000) }], null, "", webSettings, callbacks().cb,
+      new TimingCollector(), { routingMode: "on" });
+    const first = model.current.doStreamCalls[0];
+    expect(first.toolChoice.type).toBe("required");
+    expect(JSON.stringify(first.prompt)).not.toContain("OLD TEXT");
+  });
+
+  it("keeps going if prefetch fails", async () => {
+    builtin.execute.mockRejectedValueOnce(new Error("Search unavailable"));
+    model.current = new MockLanguageModelV4({ doStream: [round(text("t", "Answer."), "stop")] });
+    const result = await turn("What does my paper say?");
+    expect(result.finalContent).toBe("Answer.");
+    expect(result.steps.find(step => step.type === "tool_result")).toMatchObject({ success: false });
+  });
+
+  it("falls back once if the provider rejects required tool choice before streaming", async () => {
+    model.current = new MockLanguageModelV4({ doStream: [
+      { stream: simulateReadableStream({ chunks: [{ type: "error", error: new Error("Unsupported tool_choice: required") }] }) },
+      round(text("t", "Fallback answer."), "stop"),
+    ] });
+    const result = await turn("Search the web for Rust", webSettings);
+    expect(result.finalContent).toBe("Fallback answer.");
+    expect(model.current.doStreamCalls.map((call: any) => call.toolChoice.type)).toEqual(["required", "auto"]);
+  });
+
+  it("discards an invalid first answer, runs the fallback search, and retries with the web result", async () => {
+    model.current = new MockLanguageModelV4({ doStream: [
+      round(text("draft", "Premature answer."), "stop"),
+      round(text("answer", "Fallback answer."), "stop"),
+    ] });
+    const result = await turn("Search the web for Rust", webSettings);
+    expect(result.finalContent).toBe("Fallback answer.");
+    expect(builtin.execute.mock.calls.map(call => call[0])).toEqual(["web_search"]);
+    expect(result.route).toMatchObject({ firstSource: "web" });
+    expect(model.current.doStreamCalls.map((call: any) => call.toolChoice.type)).toEqual(["required", "auto"]);
   });
 });

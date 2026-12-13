@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getLocalContextWindow,
+  isLocalAiLab,
   learnContextWindowFromError,
   resetLocalContextCache,
 } from "@/lib/rag/local-context";
@@ -28,11 +29,13 @@ describe("local context window", () => {
   it("reads Local AI Lab's running --ctx-size", async () => {
     serve({ "http://lab.test:3500/api/status": { llm: { state: "running", config: { ctxSize: 8192 } } } });
     expect(await getLocalContextWindow(llm)).toBe(8192);
+    expect(isLocalAiLab(llm)).toBe(true);
   });
 
   it("falls back to llama.cpp /props, then /v1/models (not n_ctx_train)", async () => {
     serve({ "http://lab.test:3500/props": { default_generation_settings: { n_ctx: 12288 } } });
     expect(await getLocalContextWindow(llm)).toBe(12288);
+    expect(isLocalAiLab(llm)).toBe(false);
 
     resetLocalContextCache();
     serve({

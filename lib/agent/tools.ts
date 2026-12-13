@@ -2,7 +2,7 @@ import { pendingImageCount, searchDocumentImages } from "@/lib/rag/document-imag
 import { Parser } from "expr-eval";
 import { desc, eq } from "drizzle-orm";
 import { getDb, documentsTable } from "@/db";
-import { retrieveChunks } from "@/lib/rag/retrieve";
+import { retrieveChunks, SEARCH_CANDIDATES } from "@/lib/rag/retrieve";
 import { rankDocuments, type RerankResultMethod } from "@/lib/rag/rerank";
 import { getSettings } from "@/lib/rag/settings";
 import { incrementChunkUsage } from "@/lib/rag/usage";
@@ -297,7 +297,7 @@ async function execSearchDocuments(
   }
 
   const settings = await getSettings();
-  const retrieved = await retrieveChunks(query, { limit: 12, documentIds });
+  const retrieved = await retrieveChunks(query, { limit: SEARCH_CANDIDATES, documentIds });
   const { results, method } = await rankDocuments(
     query,
     retrieved,

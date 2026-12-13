@@ -1,4 +1,4 @@
--- Not part of the numbered setup sequence — a one-off utility for
+-- Run manually when repairing centroid data on an older database. Intended for
 -- existing databases that predate documents.centroid_embedding (used by
 -- "Group similar" on the Shelf). New uploads already compute this inline
 -- during processing; this only catches up documents that were already

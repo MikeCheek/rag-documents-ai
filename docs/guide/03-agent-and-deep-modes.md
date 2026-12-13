@@ -46,19 +46,31 @@ If it isn't running, the tool isn't offered.
 
 ## The Shelf check
 
-Before the agent's first step, the app runs a quick local search of your
-documents (the same embedding and keyword search RAG uses, without
-reranking) and gives the agent the best matches together with each
-document's one-line summary. It is a hint for deciding where to look, on
-the Shelf, on the web or both, not evidence: the agent still uses
-`search_documents` to read and cite passages. It costs no model call and
+Before the agent's first step, the app checks the Shelf using local
+embedding and keyword search. It combines the strongest passage match
+with phrases that refer to your documents, name the web, or ask for current
+information. For a follow-up such as “and for Python?” it includes the
+previous question. The check costs no model call and the chosen route
 appears in the Thinking panel.
+
+- **Shelf** starts with a document search and gives the model the actual
+  passages and citation numbers. Questions about the whole Shelf start
+  with the document list. **Search in** limits the documents it can see.
+- **Web** asks the model to search in its first round when web search is set
+  up. If the question includes a URL, the first lookup reads that page.
+- **Both** searches the Shelf first, then asks the model to look online if
+  the turn still has a tool call available.
+- **Direct task** starts with a direct answer or a tool that doesn't look
+  up sources. **Unclear source** leaves the first choice to the model.
+
+The agent can use other tools on later rounds. **Deep thinking** uses the
+same router. **Deep research** chooses sources as part of its own plan.
 
 ## The step budget
 
 Each tool call counts as a step. The limit per message is set under
-**Method → Agent** (default 6, from 1 to 20), because every round is a real
-model call. When the budget runs out, the agent must write its answer from
+**Method → Agent** (default 6, from 1 to 20). A document search performed
+by the router uses one of those steps. When the budget runs out, the agent must write its answer from
 what it has found; it never stops without one. Several tool calls in the
 same round run at the same time.
 

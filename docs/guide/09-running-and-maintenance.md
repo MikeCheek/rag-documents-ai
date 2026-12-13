@@ -15,8 +15,10 @@ Both ports are bound to `127.0.0.1`, so only this computer can reach them.
 Data lives in Docker volumes: `pgdata` for the database, `models` for the
 downloaded embedding model.
 
-Settings and keys come from `.env.local`. On every start, the app applies
-any new database migrations before serving.
+Settings and keys come from `.env.local`. On every start, the app runs
+`npm run db:setup` before serving. It applies the domain SQL files in
+`db/schema/` and reconciles older databases in one transaction. Existing
+documents, chats and settings are retained. See [database setup](../../db/README.md).
 
 ## Everyday commands
 
@@ -33,6 +35,17 @@ Run them in the project folder.
 A rebuild takes a few minutes. The running app keeps serving until the new
 one is ready. Docker never updates the app on its own: changes to the code
 only arrive with `up -d --build`.
+
+`docker system df` shows space used by images, volumes and build cache. To
+remove unreferenced dangling images older than a day, run
+`docker image prune --filter until=24h`. The database and model files are
+in volumes. Stopped containers can still have tagged images or volumes
+that you need for the next start.
+
+GitHub Actions uses PostgreSQL 16 with pgvector and installs the font used
+by the OCR test fixtures. It sets up the schema, checks types, runs tests,
+and builds the app. A successful CI run verifies the build on GitHub.
+Local Docker deployment is a separate command.
 
 ## Backups
 

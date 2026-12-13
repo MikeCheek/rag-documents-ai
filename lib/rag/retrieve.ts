@@ -4,6 +4,9 @@ import { generateEmbedding } from "./embeddings";
 import { reciprocalRankFusion } from "./fusion";
 import { searchableDocument } from "./searchable";
 
+// Shared number of candidates gathered before RAG and Agent reranking.
+export const SEARCH_CANDIDATES = 24;
+
 export type RetrievedChunk = {
   chunkId: number;
   documentId: string;

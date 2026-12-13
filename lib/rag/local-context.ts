@@ -25,6 +25,7 @@ const CACHE_TTL_MS = 60_000;
 const PROBE_TIMEOUT_MS = 2_000;
 
 const cache = new Map<string, { at: number; tokens: number | null }>();
+const labEndpoints = new Set<string>();
 /** Windows learned from refusals, with what the server reported at the time. */
 const learned = new Map<string, { tokens: number; probedThen: number | null }>();
 
@@ -58,7 +59,12 @@ export async function probeContextWindow(llm: LocalLlm): Promise<number | null> 
 
   const lab = await getJson(`${root}/api/status`);
   const labCtx = positiveInt(lab?.llm?.config?.ctxSize);
-  if (labCtx && lab?.llm?.state !== "stopped") return labCtx;
+  const key = keyOf(llm);
+  if (labCtx && lab?.llm?.state !== "stopped") {
+    labEndpoints.add(key);
+    return labCtx;
+  }
+  labEndpoints.delete(key);
 
   const props = await getJson(`${root}/props`);
   const propsCtx = positiveInt(props?.default_generation_settings?.n_ctx) ?? positiveInt(props?.n_ctx);
@@ -76,6 +82,11 @@ export async function probeContextWindow(llm: LocalLlm): Promise<number | null> 
     positiveInt(entry?.meta?.n_ctx) ??
     null
   );
+}
+
+/** Uses the last context probe to identify a running Local AI Lab server. */
+export function isLocalAiLab(llm: LocalLlm): boolean {
+  return labEndpoints.has(keyOf(llm));
 }
 
 /** The local model's window, or null when the server doesn't say. */
@@ -130,4 +141,5 @@ export function learnContextWindowFromError(llm: LocalLlm | null, err: unknown):
 export function resetLocalContextCache() {
   cache.clear();
   learned.clear();
+  labEndpoints.clear();
 }

@@ -8,12 +8,12 @@ if [ -z "$DATABASE_URL" ]; then
   exit 1
 fi
 
-# The database may still be starting: retry the migrations for a while.
+# The database may still be starting: retry schema setup for a while.
 tries=0
-until node scripts/migrate.mjs; do
+until node scripts/setup-db.mjs; do
   tries=$((tries + 1))
   if [ "$tries" -ge 15 ]; then
-    echo "Couldn't migrate the database, giving up." >&2
+    echo "Couldn't set up the database, giving up." >&2
     exit 1
   fi
   echo "Database not ready, retrying in 2s..." >&2

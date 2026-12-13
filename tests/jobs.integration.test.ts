@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createCanvas } from "@napi-rs/canvas";
 import { makeImagePdf } from "./helpers/make-pdf";
+import { scannedPage } from "./helpers/scanned-page";
 
 // The background worker against real Postgres: ingestion (including real
 // OCR), retries, re-embedding, startup reconciliation, and claim
@@ -83,20 +83,16 @@ describe.skipIf(!url)("background jobs (real Postgres)", () => {
     expect(chunks).toHaveLength(ready.chunkCount);
     expect(chunks.every((c: any) => c.tsConfig === "italian" && c.embedding?.length === 384)).toBe(true);
     expect(await getJob(jobId)).toMatchObject({ status: "done", payload: null, file: null });
-    expect(await worker.runNextJob()).toBe(false);
+    const queued = await db.select().from(schema.jobsTable)
+      .where(orm.eq(schema.jobsTable.status, "queued"));
+    expect(queued).toMatchObject([{ type: "summarize", documentId: doc.id }]);
   });
 
   it("OCRs scanned pages and keeps page numbers", async () => {
-    const canvas = createCanvas(1224, 1584);
-    const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "white";
-    ctx.fillRect(0, 0, 1224, 1584);
-    ctx.fillStyle = "black";
-    ctx.font = "48px sans-serif";
-    ctx.fillText("Scanned page about photosynthesis.", 120, 200);
+    const scan = scannedPage(["Scanned page about photosynthesis."]);
     const pdf = makeImagePdf([
-      { jpeg: canvas.toBuffer("image/jpeg"), width: 1224, height: 1584 },
-      { jpeg: canvas.toBuffer("image/jpeg"), width: 1224, height: 1584 },
+      scan,
+      scan,
     ]);
     const doc = await newDoc("scan.pdf", { fileType: "pdf" });
     await queue.enqueueJob({

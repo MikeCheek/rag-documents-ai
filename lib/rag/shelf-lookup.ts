@@ -56,6 +56,7 @@ export type ShelfMatch = {
 
 export type ShelfLookup = {
   documentCount: number;
+  topSimilarity: number | null;
   matches: ShelfMatch[];
   /** Ready to put in the agent's system prompt. */
   text: string;
@@ -63,7 +64,7 @@ export type ShelfLookup = {
 
 export async function shelfLookup(
   query: string,
-  options: { documentIds?: string[]; maxDocuments?: number; compact?: boolean } = {}
+  options: { documentIds?: string[]; maxDocuments?: number; compact?: boolean; includeSnippets?: boolean } = {}
 ): Promise<ShelfLookup> {
   const maxDocuments = options.maxDocuments ?? 4;
   const docs = await shelfDocuments(options.documentIds);
@@ -74,6 +75,7 @@ export async function shelfLookup(
   if (docs.length === 0) {
     return {
       documentCount: 0,
+      topSimilarity: null,
       matches: [],
       text: `${header}\nThere are no searchable documents${scoped}, so don't search them: answer from the web or your own knowledge, and say so.`,
     };
@@ -114,8 +116,10 @@ export async function shelfLookup(
       lines.push(
         `${i + 1}. "${m.name}"${m.pages ? ` (${m.pages})` : ""}${m.keywordMatch ? ", shares key terms with the question" : ""}`
       );
-      if (m.summary && !options.compact) lines.push(`   About: ${firstSentence(m.summary, 200)}`);
-      lines.push(`   Passage: "${m.snippet}"`);
+      if (m.summary && (!options.compact || !options.includeSnippets)) {
+        lines.push(`   About: ${firstSentence(m.summary, options.compact ? 120 : 200)}`);
+      }
+      if (options.includeSnippets) lines.push(`   Passage: "${m.snippet}"`);
     });
     if (!matches.some((m) => m.keywordMatch)) {
       lines.push(
@@ -124,7 +128,13 @@ export async function shelfLookup(
     }
   }
   lines.push("For questions about the documents as a whole, list_documents gives each one's summary.");
-  return { documentCount: docs.length, matches, text: lines.join("\n") };
+  const similarities = chunks.map((c) => c.similarity).filter(Number.isFinite);
+  return {
+    documentCount: docs.length,
+    topSimilarity: similarities.length ? Math.max(...similarities) : null,
+    matches,
+    text: lines.join("\n"),
+  };
 }
 
 /**

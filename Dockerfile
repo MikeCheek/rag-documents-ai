@@ -41,8 +41,8 @@ COPY --from=build /app/public ./public
 # The app's own guide, added to the Shelf on start (lib/docs/guide.ts).
 COPY --from=build /app/README.md ./README.md
 COPY --from=build /app/docs/guide ./docs/guide
-COPY --from=build /app/db/migrations ./db/migrations
-COPY --from=build /app/scripts/migrate.mjs ./scripts/migrate.mjs
+COPY --from=build /app/db/schema ./db/schema
+COPY --from=build /app/scripts/setup-db.mjs ./scripts/setup-db.mjs
 COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 # Writable by the app: the embedding model cache (transformers.js keeps it

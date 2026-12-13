@@ -1,6 +1,6 @@
 import { getOptimizedQuery } from "./optimize-query";
 import { localOptimizeQuery } from "./local-nlp";
-import { retrieveChunks, type RetrievedChunk } from "./retrieve";
+import { retrieveChunks, SEARCH_CANDIDATES as CANDIDATES, type RetrievedChunk } from "./retrieve";
 import { splitQuestion } from "./decompose";
 import { reciprocalRankFusion } from "./fusion";
 
@@ -8,7 +8,6 @@ import { reciprocalRankFusion } from "./fusion";
 // the best 5. With 180-word passages, 12 covered too little text: the
 // answer more often fell just outside (npm run eval: 80% in the top 5 with
 // 12, 88% with 24, the same as 350-word passages had with 12).
-const CANDIDATES = 24;
 // For a question split into parts: candidates per part, and the most
 // passages reranking sees after merging.
 const PART_CANDIDATES = 12;

@@ -298,7 +298,7 @@ The README is the overview. Each part of the app has its own guide in
 | [Local models](docs/guide/08-local-models.md) | Running the language model on your own computer, Local AI Lab |
 | [Running and maintenance](docs/guide/09-running-and-maintenance.md) | Docker, backups, updates, phone access, troubleshooting |
 | [Today's extract, the Constellation and the Ledger](docs/guide/10-other-pages.md) | The daily passage, the 3D map, usage and timing |
-| [Benchmarks](docs/guide/11-benchmarks.md) | Every quality and speed measurement, and the machine it ran on |
+| [Benchmarks](docs/guide/11-benchmarks.md) | Local model speed, retrieval quality, and the hardware and settings used |
 
 **The guides are on your Shelf too.** When the app starts, it adds this
 README and every guide as documents named "Reading Room guide: …", so you
@@ -331,14 +331,13 @@ document is first for 70% of questions and in the top 5 for 88%. The
 retrieval check let through 37 of 40 answerable questions and flagged 3 of
 4 unanswerable ones.
 
-**Local model speed** (Qwen3 8B, Q4_K_M, 12K context, a 2,800-token prompt):
+**Local language models** (Q4_K_M, 12K context, warm text-only requests):
 
-| GPU layers | GPU memory | Reading the prompt | Writing the answer |
-|---|---|---|---|
-| 28 | 4.4 GB | 712 tokens/s | 3–9 tokens/s |
-| 32 | 4.9 GB | 923 tokens/s | 13–15 tokens/s |
-| 36 | 5.5 GB | 1,178 tokens/s | 20 tokens/s |
-| All (37) | 5.6 GB | 1,218 tokens/s | 29–30 tokens/s |
+![Prompt processing, text generation and elapsed request time by local model](docs/benchmarks/local-model-speed.png)
+
+The [benchmarks guide](docs/guide/11-benchmarks.md#language-model-speed)
+includes the raw measurements, GPU offload settings, and the earlier
+Qwen3 layer sweep. Speed alone does not measure answer or tool-call quality.
 
 ## Quick start with Docker
 
@@ -380,14 +379,14 @@ model. On every start, the app updates the database schema automatically.
 
 ## Running without Docker
 
-You need Node 20+ and a Postgres database with pgvector, such as a free
+Use Node 22 LTS (22.13 or later) and a Postgres database with pgvector, such as a free
 [Supabase](https://supabase.com) project. If you use Supabase, take the
 "Transaction pooler" connection string, on port 6543.
 
 ```bash
 npm install
 cp .env.example .env.local    # set DATABASE_URL and OPENROUTER_API_KEY
-npm run db:migrate            # creates or updates the schema; run after every pull
+npm run db:setup              # creates or updates the schema; run after every pull
 npm run dev                   # http://localhost:3000
 ```
 
@@ -402,6 +401,7 @@ Set these in `.env.local` (see `.env.example`):
 | `DATABASE_URL` | yes (not with Docker) | Postgres with pgvector |
 | `OPENROUTER_API_KEY` | with OpenRouter | Generating answers ([get a key](https://openrouter.ai/keys), free models need no card) |
 | `OPENROUTER_MODEL` | | Starting model. After the first run, the model is set in Settings |
+| `AGENT_ROUTER` | | Agent source routing is on by default. Set to `observe` to record choices without enforcing them, or `off` to restore the previous first step. Deep research plans its own sources. |
 | `LOCAL_LLM_API_KEY` | if your local server requires a key | Bearer token for the local OpenAI-compatible endpoint |
 | `COHERE_API_KEY` | | Cohere reranking. Without it, free local BM25 reranking is used |
 | `PASSAGE_CONTEXT` | `off` | `title` or `summary`: embed each passage with its document's name (and summary). Measured worse with the default embedding model, so off |
@@ -603,7 +603,8 @@ Ledger shows exact counts.
 ```bash
 npm test             # unit tests
 npm run typecheck
-TEST_DATABASE_URL=postgresql://... npm test   # also the database tests (needs pgvector + migrations)
+DATABASE_URL=postgresql://... npm run db:setup # initialize a dedicated test database
+TEST_DATABASE_URL=postgresql://... npm test   # also run the database integration tests
 npm run eval:generate   # writes eval/questions.json from your own documents (LLM)
 npm run eval            # retrieval quality: hit@1, hit@5, MRR for each settings combination
 npm run eval -- --check # also: does the retrieval check pass answerable questions and flag the rest?
@@ -616,9 +617,9 @@ Against the Docker app's data: its database is published on this computer
 only, at `127.0.0.1:5433`, so prefix any of these (or `npm run dev`) with
 `DATABASE_URL=postgresql://rag:rag@127.0.0.1:5433/rag`.
 
-- **Migrations** are in `db/migrations/` and are applied by
-  `npm run db:migrate`. Use that rather than `db:push`, which doesn't work
-  with Supabase's pooler.
+- **Database setup** uses the SQL files in `db/schema/` and applies changes
+  in one transaction. See [the database guide](db/README.md) for the file
+  layout and upgrades from older installs.
 - **Retrieval eval**: `npm run eval:generate` writes about 40 questions
   from passages of your documents, plus a few none of them answer; read
   the file and fix or delete vague ones. Or copy
@@ -626,8 +627,10 @@ only, at `127.0.0.1:5433`, so prefix any of these (or `npm run dev`) with
 - **Answer eval**: answering and grading run separately, so a local model
   can answer without using any API quota, and a stopped run resumes where
   it left off.
-- **CI** runs migrations, typecheck, all tests (including the database ones)
-  and a production build on every push and pull request.
+- **CI** initializes PostgreSQL with pgvector, typechecks, runs the test
+  suite, and builds the app on pushes to `main` and on pull requests.
+  The local Docker deployment runs separately.
+- **Next improvements** are in the [technical review](docs/design/next-improvements.md).
 
 **Built with** Next.js 14, Postgres + pgvector (Drizzle), transformers.js,
 tesseract.js, the Vercel AI SDK, OpenRouter, Mermaid, KaTeX and three.js.

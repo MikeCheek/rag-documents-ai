@@ -223,7 +223,7 @@ export async function POST(req: NextRequest) {
         // Mutually exclusive; research wins if a client sends both.
         const deepResearch = body?.deepResearch === true;
         const deepThinking = body?.deepThinking === true && !deepResearch;
-        const { finalContent, steps, sources, webSources: foundWebSources, rerankMethod, llmCallCount: agentCalls, promptTokens, thinking } =
+        const { finalContent, steps, sources, webSources: foundWebSources, rerankMethod, llmCallCount: agentCalls, promptTokens, thinking, route } =
           await runAgentLoop(
           question,
           history,
@@ -246,7 +246,7 @@ export async function POST(req: NextRequest) {
             onReasoning: (text) => send({ type: "reasoning", text }),
           },
           timing,
-          { documentIds, abortSignal: req.signal, deepThinking, deepResearch }
+          { documentIds, abortSignal: req.signal, deepThinking, deepResearch, attachmentQuestion: attachment ? query : undefined }
         );
 
         const llmCallCount = agentCalls + compactionCalls;
@@ -288,7 +288,7 @@ export async function POST(req: NextRequest) {
             durationMs,
             promptTokens,
             editGroupId,
-            agentOptions: { deepThinking, deepResearch, thinking },
+            agentOptions: { deepThinking, deepResearch, thinking, ...(route && { route }) },
           })
           .returning();
         awaitingReply = false;

@@ -205,6 +205,16 @@ export type MessageAttachment = {
 export type AgentOptions = {
   deepThinking: boolean;
   deepResearch: boolean;
+  route?: {
+    route: import("@/lib/agent/route").Route;
+    topSimilarity: number | null;
+    /** False when a successful lookup used a source outside the chosen route. */
+    followed: boolean;
+    mode?: "observe" | "on";
+    policyVersion?: number;
+    firstSource?: import("@/lib/agent/route").SourceRoute;
+    finished?: boolean;
+  };
   /**
    * How Deep thinking actually thought: the model's own reasoning
    * ("native"), or a review pass over the draft ("review") for a model

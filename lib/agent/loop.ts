@@ -1,13 +1,17 @@
-import { generateText, streamText, tool, jsonSchema, stepCountIs } from "ai";
+import { generateText, streamText, tool, jsonSchema, stepCountIs, ToolChoiceViolationError, wrapLanguageModel, type ModelMessage } from "ai";
 import { getDb, toolCallLogTable } from "@/db";
 import { getAgentModel } from "@/lib/rag/clients";
 import { answerReserveTokens, contextLimitsFor, estimateTokens } from "@/lib/rag/context-budget";
-import { shelfLookup, type ShelfLookup } from "@/lib/rag/shelf-lookup";
+import { isOverviewQuestion, shelfLookup, type ShelfLookup } from "@/lib/rag/shelf-lookup";
+import { passageContextMode } from "@/lib/rag/passage-context";
+import { isLocalAiLab } from "@/lib/rag/local-context";
+import type { HistoryMessage } from "@/lib/rag/chats";
+import { chooseRoute, fallbackLookupInput, isSourceTool, ROUTER_POLICY_VERSION, routingText, routingUrl, sourceRoute, type SourceRoute } from "./route";
 import { logApiCall } from "@/lib/rag/usage";
 import type { TimingCollector } from "@/lib/rag/timing";
 import type { RerankResultMethod } from "@/lib/rag/rerank";
 import { openrouterLimiter } from "@/lib/rag/rate-limiter";
-import type { AgentStep, AppSettings, Source, WebSource } from "@/types";
+import type { AgentOptions, AgentStep, AppSettings, Source, WebSource } from "@/types";
 import {
   getAvailableBuiltinTools,
   getBuiltinToolInfo,
@@ -76,6 +80,8 @@ export type AgentLoopResult = {
    * instead, null when Deep thinking was off.
    */
   thinking: "native" | "review" | null;
+  route?: AgentOptions["route"];
+  replay?: { firstSource: SourceRoute; finished: boolean };
 };
 
 type ToolOutcome = {
@@ -235,11 +241,16 @@ type AgentLoopOptions = {
   abortSignal?: AbortSignal;
   deepThinking?: boolean;
   deepResearch?: boolean;
+  routingMode?: "off" | "observe" | "on";
+  /** Evaluation captures model tool requests without executing them. */
+  probeFirstStep?: boolean;
+  replayEvaluation?: { webResults: ReadonlyMap<string, readonly string[]> };
+  attachmentQuestion?: string;
 };
 
 export async function runAgentLoop(
   query: string,
-  history: { role: "user" | "assistant"; content: string }[],
+  history: HistoryMessage[],
   summary: string | null,
   chatId: string,
   settings: AppSettings,
@@ -249,7 +260,9 @@ export async function runAgentLoop(
 ): Promise<AgentLoopResult> {
   // MCP servers are connected for this turn only, and always closed after,
   // however the turn ends.
-  const mcp = await openMcpTools(options.abortSignal);
+  const mcp = options.probeFirstStep || options.replayEvaluation
+    ? { tools: [], failures: [], close: async () => {} }
+    : await openMcpTools(options.abortSignal);
   try {
     return await runAgentTurn(query, history, summary, chatId, settings, callbacks, timing, options, mcp);
   } finally {
@@ -286,7 +299,7 @@ const BUDGET_EXHAUSTED_NOTE = `The tool-call budget for this turn is used up. Do
 
 async function runAgentTurn(
   query: string,
-  history: { role: "user" | "assistant"; content: string }[],
+  history: HistoryMessage[],
   summary: string | null,
   chatId: string,
   settings: AppSettings,
@@ -300,8 +313,12 @@ async function runAgentTurn(
   const deepResearch = options.deepResearch ?? false;
   const deepThinking = (options.deepThinking ?? false) && !deepResearch;
   const model = getAgentModel(settings, deepThinking || deepResearch ? { reasoning: { effort: "high" } } : {});
-  const [customTools, connections] = await Promise.all([loadEnabledCustomTools(), loadConnections()]);
-  const builtinDefs = getAvailableBuiltinTools(settings);
+  const [customTools, connections] = options.replayEvaluation
+    ? [[], new Map()] as const
+    : await Promise.all([loadEnabledCustomTools(), loadConnections()]);
+  const builtinDefs = getAvailableBuiltinTools(settings).filter(({ function: { name } }) =>
+    !options.replayEvaluation || ["search_documents", "list_documents", "calculator", "find_images",
+      "current_datetime", "web_search", "fetch_web_page", "list_memories"].includes(name));
 
   const memories = await listMemories();
   const memorySection = `Current memory:\n${formatMemoriesForPrompt(memories)}`;
@@ -324,20 +341,49 @@ async function runAgentTurn(
   // knows whether the documents are worth searching (lib/rag/shelf-lookup).
   // Best-effort: without it the agent just decides as it did before.
   const small = limits.windowTokens < 12_000;
-  const lookup: ShelfLookup | null = await shelfLookup(query, {
-    documentIds: options.documentIds,
-    maxDocuments: small ? 3 : 4,
-    compact: small,
-  }).catch((err) => {
-    console.error("Shelf check failed:", err);
-    return null;
-  });
+  const routerMode = deepResearch ? "off" : options.routingMode ?? process.env.AGENT_ROUTER;
+  const routingEnabled = routerMode !== "off";
+  const recentQuestions = history.filter(message => message.role === "user").slice(-2).reverse()
+    .map(message => ({ query: message.question ?? message.content, scoped: message.scoped }));
+  const previousQuestion = recentQuestions[0]?.query ?? null;
+  const routingQuery = options.attachmentQuestion ?? query;
+  const searchText = routingEnabled && options.attachmentQuestion === undefined
+    ? routingText(query, previousQuestion, recentQuestions[0]?.scoped) : query;
+  const checkShelf = (text: string, includeSnippets: boolean): Promise<ShelfLookup | null> =>
+    shelfLookup(text, {
+      documentIds: options.documentIds,
+      maxDocuments: small ? 3 : 4,
+      compact: small,
+      includeSnippets,
+    }).catch((err) => {
+      console.error("Shelf check failed:", err);
+      return null;
+    });
+  const lookup = await checkShelf(searchText, !routingEnabled && !deepResearch);
+  // Observation keeps using the original question for the model's hint.
+  const promptLookup = routerMode === "observe" && searchText !== query
+    ? await checkShelf(query, false)
+    : lookup;
+  const decision = routingEnabled ? chooseRoute({
+    query: routingQuery, previousQuestion, topSimilarity: lookup?.topSimilarity ?? null,
+    recentQuestions,
+    hasAttachment: options.attachmentQuestion !== undefined,
+    hasDocuments: lookup ? lookup.documentCount > 0 : true,
+    scoped: !!options.documentIds?.length, webAvailable,
+    embeddingModel: process.env.EMBEDDING_MODEL?.trim() || undefined,
+    passageContext: passageContextMode(),
+  }) : undefined;
+  const activeRoute = routerMode === "observe" ? undefined : decision?.route;
   const systemPrompt = [
     `${AGENT_SYSTEM_PROMPT}${scopeSection}`,
-    lookup?.text,
+    promptLookup?.text,
+    activeRoute === "docs" || activeRoute === "both"
+      ? "The app searches the Shelf before your first step. Use the resulting passages when relevant. If they do not answer the question, look elsewhere or say what could not be verified."
+      : null,
     memorySection,
     summary ? `Earlier conversation summary, for context:\n${summary}` : null,
     deepInstructions || null,
+    options.replayEvaluation ? "Web tools replay recorded evidence from this question. If they return no evidence or the evidence is irrelevant, explain that limitation." : null,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -356,6 +402,22 @@ async function runAgentTurn(
     const step: AgentStep = { type: "message", content: describeLookup(lookup) };
     steps.push(step);
     callbacks.onStep(step);
+  }
+  if (decision) {
+    const step: AgentStep = { type: "message", content: routerMode === "observe" ? `Router observation: ${decision.reason}` : decision.reason };
+    steps.push(step);
+    callbacks.onStep(step);
+  }
+  let followed = true;
+  const firstTools: string[] = [];
+  function routeRecord(finished: boolean): AgentOptions["route"] {
+    return decision && {
+      route: decision.route, topSimilarity: decision.topSimilarity, followed,
+      mode: routerMode === "observe" ? "observe" : "on",
+      policyVersion: ROUTER_POLICY_VERSION,
+      firstSource: sourceRoute(firstTools),
+      finished,
+    };
   }
   const sourceRegistry = new SourceRegistry();
   let rerankMethod: RerankResultMethod | null = null;
@@ -412,7 +474,7 @@ async function runAgentTurn(
   }
 
   function makeExecutor(name: string, rawExecute: (args: Record<string, unknown>) => Promise<ToolOutcome>) {
-    return async (rawInput: unknown) => {
+    return async (rawInput: unknown, kind: "model" | "prefetch" | "fallback" = "model") => {
       const args = (rawInput && typeof rawInput === "object" ? rawInput : {}) as Record<string, unknown>;
 
       flushReasoning();
@@ -424,6 +486,7 @@ async function runAgentTurn(
       };
       steps.push(callStep);
       callbacks.onStep(callStep);
+      if (options.probeFirstStep && kind !== "prefetch") return { note: "Evaluation captured the tool request." };
 
       // Budget exhausted — return an error result instead of running the
       // real tool. The SDK feeds this back to the model as the tool's
@@ -453,12 +516,15 @@ async function runAgentTurn(
       callbacks.onStage("calling_tool", name);
       const startedAt = Date.now();
 
-      const outcome: ToolOutcome = cached ?? (await rawExecute(args));
+      const outcome: ToolOutcome = cached ?? await rawExecute(args).catch((err) => ({
+        success: false,
+        result: { error: err instanceof Error ? err.message : "Tool execution failed." },
+      }));
       const durationMs = Date.now() - startedAt;
 
       if (!cached) {
         resultCache.set(key, outcome);
-        logToolCall(chatId, name, outcome.success, durationMs);
+        if (!options.probeFirstStep && !options.replayEvaluation) logToolCall(chatId, name, outcome.success, durationMs);
         timing.record(`tool:${name}`, durationMs);
       }
 
@@ -484,6 +550,9 @@ async function runAgentTurn(
         callbacks.onWebSources?.(sourceRegistry.getWebSources());
       }
       if (!cached && outcome.success) {
+        const source = sourceRoute([name]);
+        if (source !== "none" && decision && decision.route !== "unsure" &&
+            decision.route !== "both" && decision.route !== source) followed = false;
         if (name === "search_documents" || name === "web_search") searchCount++;
         if (name === "fetch_web_page") pagesRead++;
       }
@@ -511,41 +580,77 @@ async function runAgentTurn(
   }
 
   const toolMap: Record<string, any> = {};
+  const prefetchExecutors = new Map<string, ReturnType<typeof makeExecutor>>();
 
   for (const def of builtinDefs) {
     const name = def.function.name;
+    const recordedWebTool = options.replayEvaluation && (name === "web_search" || name === "fetch_web_page");
+    const execute = makeExecutor(name, (args) =>
+      recordedWebTool
+        ? Promise.resolve({
+          success: (options.replayEvaluation?.webResults.get(name)?.length ?? 0) > 0,
+          result: { recorded: options.replayEvaluation?.webResults.get(name) ?? [],
+            note: "Recorded evidence for the original question. No live lookup was sent." },
+        })
+        : executeBuiltinTool(name, args, settings, { documentIds: options.documentIds })
+    );
+    prefetchExecutors.set(name, execute);
     toolMap[name] = tool({
       description: def.function.description,
       inputSchema: jsonSchema(def.function.parameters as any),
-      execute: makeExecutor(name, (args) =>
-        executeBuiltinTool(name, args, settings, { documentIds: options.documentIds })
-      ),
+      execute: (input) => execute(input),
     });
   }
 
   for (const customToolRecord of customTools) {
     const schema = customToolToFunctionSchema(customToolRecord);
+    const execute = makeExecutor(customToolRecord.name, (args) =>
+      executeCustomTool(
+        customToolRecord,
+        args,
+        customToolRecord.connectionId ? connections.get(customToolRecord.connectionId) : null
+      )
+    );
     toolMap[customToolRecord.name] = tool({
       description: schema.function.description,
       inputSchema: jsonSchema(schema.function.parameters as any),
-      execute: makeExecutor(customToolRecord.name, (args) =>
-        executeCustomTool(
-          customToolRecord,
-          args,
-          customToolRecord.connectionId ? connections.get(customToolRecord.connectionId) : null
-        )
-      ),
+      execute: (input) => execute(input),
     });
   }
 
   for (const mcpTool of mcp.tools) {
     if (toolMap[mcpTool.name]) continue; // a built-in or custom tool already has this name
+    const execute = makeExecutor(mcpTool.name, (args) => mcpTool.call(args));
     toolMap[mcpTool.name] = tool({
       description: mcpTool.description,
       inputSchema: jsonSchema(mcpTool.inputSchema as any),
-      execute: makeExecutor(mcpTool.name, (args) => mcpTool.call(args)),
+      execute: (input) => execute(input),
     });
   }
+
+  const prefetched: ModelMessage[] = [];
+  function addLookup(toolName: string, input: unknown, output: unknown) {
+    const toolCallId = `router-${prefetched.length / 2 + 1}`;
+    firstTools.push(toolName);
+    prefetched.push(
+      { role: "assistant", content: [{ type: "tool-call", toolCallId, toolName, input }] },
+      { role: "tool", content: [{ type: "tool-result", toolCallId, toolName, output: { type: "json", value: JSON.parse(JSON.stringify(output ?? null)) } }] }
+    );
+  }
+  if ((activeRoute === "docs" || activeRoute === "both") && !options.abortSignal?.aborted) {
+    const toolName = isOverviewQuestion(query) ? "list_documents" : "search_documents";
+    const execute = prefetchExecutors.get(toolName);
+    if (execute) {
+      const input = toolName === "list_documents" ? {} : { query: searchText };
+      addLookup(toolName, input, await execute(input, "prefetch"));
+    }
+  }
+  const firstWebTool = activeRoute === "web" || activeRoute === "both"
+    ? routingUrl(routingQuery) && toolMap.fetch_web_page ? "fetch_web_page" : "web_search"
+    : undefined;
+  const lookupModel = firstWebTool && settings.localLlm && isLocalAiLab(settings.localLlm)
+    ? getAgentModel(settings, { skipLocalThinking: true })
+    : model;
 
   progressStage();
 
@@ -564,19 +669,24 @@ async function runAgentTurn(
   // successful return.
   let lastRoundEndedAt = Date.now();
   let completedRounds = 0;
+  let rejectedRounds = 0;
 
-  const result = streamText({
+  let forceFirstWebTool = !!firstWebTool;
+  let firstRoundRestricted = false;
+  let lookupMessageCount = 0;
+  const conversation: ModelMessage[] = [
+    ...history.map(({ role, content }) => ({ role, content })), { role: "user", content: query },
+  ];
+  const startStream = () => streamText({
     model,
     system: systemPrompt,
-    messages: [
-      ...history.map((m) => ({ role: m.role, content: m.content })),
-      { role: "user" as const, content: query },
-    ] as any,
+    messages: [...conversation, ...prefetched],
     tools: toolMap,
     temperature: 0.3,
+    maxOutputTokens: options.probeFirstStep ? 1500 : undefined,
     // Generous round-based backstop only — the real, correctness-critical
     // limit is the per-tool-call cap enforced inside each execute() above.
-    stopWhen: stepCountIs(maxSteps + 4),
+    stopWhen: stepCountIs(options.probeFirstStep ? 1 : maxSteps + 4),
     abortSignal: options.abortSignal,
     // Awaited before every round's model call (including the first) — the
     // only hook available for gating individual round-trips now that the
@@ -585,7 +695,7 @@ async function runAgentTurn(
     // "llm_call" duration (by fast-forwarding lastRoundEndedAt past it),
     // recorded as its own "rate_limit_wait" entry instead — otherwise a
     // long queue wait would masquerade as slow model latency on the chart.
-    prepareStep: async ({ messages }: { messages: any[] }) => {
+    prepareStep: async ({ messages, stepNumber }) => {
       const waitStartedAt = Date.now();
       if (!settings.localLlm) await openrouterLimiter.waitForSlot(settings.openrouterPerMinuteCap, (waitMs) =>
         callbacks.onStage("rate_limited", `waiting ${Math.ceil(waitMs / 1000)}s for OpenRouter's rate limit`)
@@ -603,15 +713,60 @@ async function runAgentTurn(
       // Too big for the window (a small local model, or many large tool
       // results): drop the oldest results first. If it still doesn't fit,
       // this round must answer from what's already there.
-      const trimmed = trimToolResults(messages, fixedTokens, requestLimitTokens);
+      // Some local models answer immediately when passages are visible.
+      // Hold the passages until the forced web round has returned, then
+      // restore them before the tool exchange that came from that round.
+      const restorePrefetch = stepNumber === 1 && firstRoundRestricted;
+      const inputMessages = restorePrefetch
+        ? [...conversation, ...prefetched, ...messages.slice(lookupMessageCount)]
+        : messages;
+      if (stepNumber === 0 && forceFirstWebTool && firstWebTool && toolCallsUsed < maxSteps) {
+        const lookupMessages: ModelMessage[] = [{ role: "user", content: routingQuery }];
+        // The small lookup prompt won't be held back by older turns or
+        // by the full set of tools that is needed later for synthesis.
+        if (previousQuestion && searchText !== query && options.attachmentQuestion === undefined) {
+          lookupMessages.unshift({ role: "user", content: previousQuestion });
+        }
+        lookupMessageCount = lookupMessages.length;
+        firstRoundRestricted = true;
+        const lookupInstruction = firstWebTool === "fetch_web_page"
+          ? "Call fetch_web_page with the URL in the user's latest question."
+          : "Call web_search now using a short public query. Leave out private names, file names, and quoted document text.";
+        return {
+          ...(settings.localLlm && { model: wrapLanguageModel({
+            model: lookupModel,
+            middleware: {
+              specificationVersion: "v4",
+              transformParams: async ({ params }) => ({
+                ...params, maxOutputTokens: Math.min(params.maxOutputTokens ?? 320, 320),
+              }),
+            },
+          }) }),
+          activeTools: [firstWebTool],
+          toolChoice: "required" as const,
+          instructions: `${lookupInstruction} Wait for the tool result before answering the user.`,
+          messages: lookupMessages,
+        };
+      }
+      const trimmed = trimToolResults(inputMessages, fixedTokens, requestLimitTokens);
       const stillTooBig = trimmed !== null && trimToolResults(trimmed, fixedTokens, requestLimitTokens) !== null;
       if (toolCallsUsed >= maxSteps || stillTooBig) {
+        if (stepNumber === 0) forceFirstWebTool = false;
         return {
           toolChoice: "none" as const,
           instructions: `${systemPrompt}\n\n${BUDGET_EXHAUSTED_NOTE}`,
+          ...((trimmed || restorePrefetch) && { messages: trimmed ?? inputMessages }),
+        };
+      }
+      if (stepNumber === 0 && activeRoute === "none") {
+        return {
+          activeTools: Object.keys(toolMap).filter(name => !isSourceTool(name)),
+          instructions: `${systemPrompt}\n\nStart this direct task without a Shelf or web lookup. Use an available tool if the task needs it.`,
           ...(trimmed && { messages: trimmed }),
         };
       }
+      if (stepNumber === 1 && activeRoute === "none") return { instructions: systemPrompt, ...(trimmed && { messages: trimmed }) };
+      if (restorePrefetch) return { instructions: systemPrompt, messages: trimmed ?? inputMessages };
       return trimmed ? { messages: trimmed } : undefined;
     },
     // Errors arrive as "error" parts in fullStream below, which rethrows
@@ -621,6 +776,9 @@ async function runAgentTurn(
       const now = Date.now();
       timing.record("llm_call", now - lastRoundEndedAt);
       lastRoundEndedAt = now;
+      if (completedRounds === 0 && step.toolCalls) {
+        firstTools.push(...step.toolCalls.map((call: { toolName: string }) => call.toolName));
+      }
       completedRounds++;
 
       // Text from a round that went on to call tools is the model thinking
@@ -643,23 +801,29 @@ async function runAgentTurn(
   // answer streamed so far in the current round is kept as the partial
   // answer, and tool calls already completed stay in `steps`, the same as
   // a stopped RAG answer keeps the tokens it already streamed.
+  let result = startStream();
   let streamedThisRound = false;
+  let streamedOutput = false;
   // Whether the model produced any reasoning this turn: Deep thinking with
   // a model that doesn't reason on its own gets a review pass instead.
   let sawReasoning = false;
   let roundText = "";
-  try {
+  for (;;) try {
     for await (const part of result.fullStream) {
       if (part.type !== "reasoning-delta" && reasoningBuffer && part.type !== "reasoning-start") flushReasoning();
       if (part.type === "start-step") {
         streamedThisRound = false;
         roundText = "";
       } else if (part.type === "text-delta") {
+        if (firstRoundRestricted && completedRounds === 0) continue;
+        streamedOutput = true;
         if (!streamedThisRound) callbacks.onStage("generating");
         streamedThisRound = true;
         roundText += part.text;
         callbacks.onToken(part.text);
       } else if (part.type === "reasoning-delta") {
+        if (firstRoundRestricted && completedRounds === 0) continue;
+        streamedOutput = true;
         // Shown live under "Thinking", kept as a step, never part of the answer.
         if (!reasoningBuffer) callbacks.onStage("reasoning");
         reasoningBuffer += part.text;
@@ -674,10 +838,40 @@ async function runAgentTurn(
         throw part.error instanceof Error ? part.error : new Error(String(part.error));
       }
     }
+    break;
   } catch (err) {
     // Only *our* abort is handled gracefully; a real failure still
     // surfaces to the route's normal error handling.
-    if (!options.abortSignal?.aborted) throw err;
+    if (options.abortSignal?.aborted) break;
+    if (
+      forceFirstWebTool && !streamedOutput && completedRounds === 0 &&
+      toolCallsUsed === (prefetched.length ? 1 : 0) &&
+      (ToolChoiceViolationError.isInstance(err) ||
+        /tool[_ -]?choice|tool[_ -]?calling|function[_ -]?calling|tools? (?:are |is )?(?:unsupported|not supported)|(?:does not support|unsupported) tools?/i.test(String(err)))
+    ) {
+      forceFirstWebTool = false;
+      firstRoundRestricted = false;
+      if (firstWebTool && ToolChoiceViolationError.isInstance(err)) {
+        rejectedRounds++;
+        timing.record("llm_call", Date.now() - lastRoundEndedAt);
+        logApiCall(settings.localLlm ? "local" : "openrouter", "agent_step");
+        const input = fallbackLookupInput(firstWebTool, routingQuery, searchText);
+        const execute = prefetchExecutors.get(firstWebTool);
+        if (input && execute) {
+          addLookup(firstWebTool, input, await execute(input, "fallback"));
+          if (options.probeFirstStep) {
+            return {
+              finalContent: "", steps, sources: sourceRegistry.getAll(), webSources: sourceRegistry.getWebSources(),
+              rerankMethod, llmCallCount: 1, promptTokens: null, thinking: null, route: routeRecord(false),
+            };
+          }
+        }
+      }
+      lastRoundEndedAt = Date.now();
+      result = startStream();
+      continue;
+    }
+    throw err;
   }
 
   flushReasoning();
@@ -692,9 +886,11 @@ async function runAgentTurn(
       sources: sourceRegistry.getAll(),
       webSources: sourceRegistry.getWebSources(),
       rerankMethod,
-      llmCallCount: completedRounds,
+      llmCallCount: completedRounds + rejectedRounds,
       promptTokens: null,
       thinking: deepThinking ? (sawReasoning ? "native" : null) : null,
+      route: routeRecord(false),
+      ...(options.replayEvaluation && { replay: { firstSource: sourceRoute(firstTools), finished: false } }),
     };
   }
 
@@ -772,9 +968,11 @@ async function runAgentTurn(
     sources: sourceRegistry.getAll(),
     webSources: sourceRegistry.getWebSources(),
     rerankMethod,
-    llmCallCount: resultSteps.length + reviewCalls,
+    llmCallCount: resultSteps.length + rejectedRounds + reviewCalls,
     promptTokens,
     thinking,
+    route: routeRecord(finishedWithAnswer),
+    ...(options.replayEvaluation && { replay: { firstSource: sourceRoute(firstTools), finished: finishedWithAnswer } }),
   };
 }
 

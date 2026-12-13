@@ -10,6 +10,9 @@ node_modules
 tsconfig.tsbuildinfo
 tests
 eval/questions.json
+eval/routing.json
+eval/results
+eval/cache
 docker-compose.yml
 Dockerfile
 backups

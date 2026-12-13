@@ -4,7 +4,7 @@ import { getDb, chatsTable, chatMessagesTable } from "@/db";
 import type { AppSettings, ContextUsage } from "@/types";
 import { contextLimitsFor, conversationTokens } from "./context-budget";
 
-export type HistoryMessage = { role: "user" | "assistant"; content: string };
+export type HistoryMessage = { role: "user" | "assistant"; content: string; question?: string; scoped?: boolean };
 
 /** Turns the first message of a new chat into a short, readable title. */
 export function deriveTitle(query: string): string {
@@ -35,7 +35,7 @@ export async function loadChatContext(
 
   const afterId = chat.summarizedThroughId ?? 0;
   const rows = await db
-    .select({ role: chatMessagesTable.role, content: chatMessagesTable.content, attachment: chatMessagesTable.attachment })
+    .select({ role: chatMessagesTable.role, content: chatMessagesTable.content, attachment: chatMessagesTable.attachment, scope: chatMessagesTable.documentScope })
     .from(chatMessagesTable)
     .where(
       and(
@@ -47,7 +47,11 @@ export async function loadChatContext(
     .orderBy(asc(chatMessagesTable.id));
 
   return {
-    history: rows.map((r) => ({ role: r.role as "user" | "assistant", content: withAttachment(r.content, r.attachment) })),
+    history: rows.map((r) => ({
+      role: r.role as "user" | "assistant",
+      content: withAttachment(r.content, r.attachment),
+      ...(r.role === "user" && { question: r.content, scoped: Array.isArray(r.scope) && r.scope.length > 0 }),
+    })),
     summary: chat.summary,
   };
 }

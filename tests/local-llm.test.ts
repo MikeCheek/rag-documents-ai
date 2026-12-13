@@ -53,6 +53,12 @@ it("streams chat and Agent replies from the configured local endpoint without an
     expect(init.redirect).toBe("error");
     expect(JSON.parse(String(init.body))).toMatchObject({ model: "local-model", stream: true });
   }
+  expect(JSON.parse(String(fetchMock.mock.calls[1][1].body))).not.toHaveProperty("chat_template_kwargs");
+  const lookup = streamText({ model: getAgentModel(settings, { skipLocalThinking: true }), prompt: "Search the web" });
+  expect(await lookup.text).toBe("Local answer");
+  expect(JSON.parse(String(fetchMock.mock.calls[2][1].body))).toMatchObject({
+    chat_template_kwargs: { enable_thinking: false },
+  });
 });
 
 it("tests the draft endpoint with the configured model and reports unreachable loopback hosts", async () => {
@@ -76,4 +82,19 @@ it("tests the draft endpoint with the configured model and reports unreachable l
   const invalid = await POST(testRequest({ ...settings.localLlm, baseUrl: "https://example.com/v1" }));
   expect(invalid.status).toBe(400);
   expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  [{ reasoning_content: "Checking the prompt" }, 200],
+  [{ reasoning: "Checking the prompt" }, 200],
+  [{ role: "assistant", content: " ", reasoning_content: null }, 502],
+])("accepts generated text from the local model probe in %j", async (delta, status) => {
+  const chunk = { choices: [{ index: 0, delta }] };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+    `data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`,
+    { headers: { "Content-Type": "text/event-stream" } }
+  )));
+
+  const response = await POST(testRequest(settings.localLlm));
+  expect(response.status).toBe(status);
 });

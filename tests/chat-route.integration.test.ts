@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { simulateReadableStream } from "ai";
+import { MockLanguageModelV4 } from "ai/test";
 
 // The real /api/chat route handler against Postgres, with the embedding
 // model and OpenRouter stubbed: checks what the route actually does with a
@@ -23,7 +25,7 @@ vi.mock("@/lib/rag/embeddings", () => ({
 }));
 
 // What the stubbed model "answers", and what it was asked.
-const llm = { answer: "", lastPrompt: "" };
+const llm = { answer: "", lastPrompt: "", agentModel: null as MockLanguageModelV4 | null };
 vi.mock("@/lib/rag/clients", () => ({
   getLlmClient: () => ({
     chat: {
@@ -38,7 +40,7 @@ vi.mock("@/lib/rag/clients", () => ({
     },
   }),
   getCohere: () => null,
-  getAgentModel: () => null,
+  getAgentModel: () => llm.agentModel,
 }));
 
 async function ask(body: object) {
@@ -95,6 +97,33 @@ describe.skipIf(!url)("POST /api/chat (real Postgres)", () => {
     const events = await ask({ query: `${TAG} mitochondria`, mode: "rag" });
     const sources = events.find((e) => e.type === "sources").sources;
     expect(new Set(sources.map((s: any) => s.documentId))).toEqual(new Set([ids.bio, ids.bio2]));
+  });
+
+  it("persists the selected and actual first source on an Agent answer", async () => {
+    llm.agentModel = new MockLanguageModelV4({ doStream: [{
+      stream: simulateReadableStream({ chunks: [
+        { type: "stream-start", warnings: [] },
+        { type: "text-start", id: "answer" },
+        { type: "text-delta", id: "answer", delta: "Mitochondria produce ATP [1]." },
+        { type: "text-end", id: "answer" },
+        { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage: {
+          inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+          outputTokens: { total: 5, text: 5, reasoning: undefined },
+        } },
+      ] }),
+    }] });
+    vi.stubEnv("AGENT_ROUTER", "on");
+    try {
+      const events = await ask({ query: `${TAG} mitochondria`, mode: "agent", documentIds: [ids.bio] });
+      const chatId = events.find(e => e.type === "chat").chat.id;
+      const { eq } = await import("drizzle-orm");
+      const messages = await db.select().from(schema.chatMessagesTable).where(eq(schema.chatMessagesTable.chatId, chatId));
+      expect(messages.find((message: { role: string }) => message.role === "assistant").agentOptions.route)
+        .toMatchObject({ route: "docs", firstSource: "docs", mode: "on", followed: true, finished: true });
+    } finally {
+      vi.unstubAllEnvs();
+      llm.agentModel = null;
+    }
   });
 
   it("only searches the documents in the 'Search in' scope", async () => {

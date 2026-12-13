@@ -20,6 +20,14 @@ vi.mock("@/lib/agent/model-check", async (importOriginal) => ({
   getContextWindow: async () => 8_000,
 }));
 
+// Retrieval grading has its own model calls. Isolate the summary and answer
+// calls here so the assertions measure compaction and context tracking.
+vi.mock("@/lib/rag/sufficiency", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/rag/sufficiency")>()),
+  checkAndCorrect: async ({ sources, rerankMethod }: Parameters<typeof import("@/lib/rag/sufficiency").checkAndCorrect>[0]) =>
+    ({ sources, rerankMethod, check: null, llmCalls: 0 }),
+}));
+
 // Records every request: summaries (not streamed) and answers (streamed).
 const calls: { stream: boolean; prompt: string }[] = [];
 vi.mock("@/lib/rag/clients", () => ({

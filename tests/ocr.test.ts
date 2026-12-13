@@ -1,22 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { createCanvas } from "@napi-rs/canvas";
 import { extractText } from "@/lib/rag/extract-text";
 import { ocrPdfPages, pagesNeedingOcr } from "@/lib/rag/ocr";
 import { makeImagePdf, makePdf } from "./helpers/make-pdf";
-
-/** A page "photo": black text on white, as a JPEG. */
-function scannedPage(lines: string[]) {
-  const width = 1224;
-  const height = 1584;
-  const canvas = createCanvas(width, height);
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "white";
-  ctx.fillRect(0, 0, width, height);
-  ctx.fillStyle = "black";
-  ctx.font = "48px sans-serif";
-  lines.forEach((line, i) => ctx.fillText(line, 120, 200 + i * 80));
-  return { jpeg: canvas.toBuffer("image/jpeg"), width, height };
-}
+import { scannedPage } from "./helpers/scanned-page";
 
 describe("pagesNeedingOcr", () => {
   it("picks pages with (almost) no text layer", () => {

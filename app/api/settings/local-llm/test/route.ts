@@ -23,7 +23,12 @@ export async function POST(req: NextRequest) {
     }, { signal, maxRetries: 0 });
 
     for await (const chunk of stream) {
-      if (chunk.choices[0]?.delta?.content?.trim()) {
+      // A reasoning model can spend the entire short probe generating reasoning.
+      const delta = chunk.choices[0]?.delta as (OpenAI.Chat.Completions.ChatCompletionChunk.Choice.Delta & {
+        reasoning?: unknown;
+        reasoning_content?: unknown;
+      }) | undefined;
+      if ([delta?.content, delta?.reasoning, delta?.reasoning_content].some(text => typeof text === "string" && text.trim())) {
         return NextResponse.json({ ok: true });
       }
     }

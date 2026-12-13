@@ -72,6 +72,7 @@ export type AgentModelReasoning = {
 
 export type AgentModelOptions = {
   reasoning?: AgentModelReasoning;
+  skipLocalThinking?: boolean;
 };
 
 export function getAgentModel(settings: LlmSettings, options: AgentModelOptions = {}) {
@@ -98,6 +99,7 @@ export function getAgentModel(settings: LlmSettings, options: AgentModelOptions 
     apiKey: process.env.LOCAL_LLM_API_KEY || "local",
     baseURL: reachableUrl(settings.localLlm.baseUrl),
     fetch: withReasoningContentAsReasoning(localFetch),
+    ...(options.skipLocalThinking && { extraBody: { chat_template_kwargs: { enable_thinking: false } } }),
   }).chat(settings.localLlm.model, reasoningSettings);
   return wrapLanguageModel({ model: local, middleware: extractReasoningMiddleware({ tagName: "think" }) });
 }

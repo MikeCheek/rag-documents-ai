@@ -1,9 +1,9 @@
 # Local models
 
 The Reading Room can write answers with a language model running on your
-own computer instead of OpenRouter. Then nothing leaves your machine and
-there are no API limits; the trade-off is speed and answer quality, which
-depend on your hardware and the model.
+own computer instead of OpenRouter. The model requests stay local and use
+your hardware. Features configured separately, such as web search and
+hosted reranking, still use their configured services.
 
 ## Connecting one
 
@@ -18,13 +18,17 @@ depend on your hardware and the model.
      and the model server on the same computer (inside a container,
      `localhost` is the container itself).
 4. Enter the exact **model ID** the server expects, and press **Test
-   connection**: it checks that the server streams a reply.
+   connection**: it checks for streamed answer text or reasoning.
 5. If the server needs a key, set `LOCAL_LLM_API_KEY` in `.env.local`.
 
 **Agent mode** also needs the server to support tool calls, and a model
 whose chat template supports tools (Qwen 2.5/3, Llama 3.1+ and others).
 Recent llama.cpp versions use the model's chat template by default; older
 ones need the `--jinja` flag.
+
+See [the benchmarks](11-benchmarks.md#language-model-speed) for the RTX 4050
+Laptop GPU measurements, including prompt speed, generation speed, and
+the effect of keeping the model on the GPU.
 
 ## Context size
 
