@@ -1,10 +1,10 @@
 import { withAttachment } from "./vision";
-import { and, asc, desc, eq, gt } from "drizzle-orm";
+import { and, asc, desc, eq, gt, sql } from "drizzle-orm";
 import { getDb, chatsTable, chatMessagesTable } from "@/db";
 import type { AppSettings, ContextUsage } from "@/types";
 import { contextLimitsFor, conversationTokens } from "./context-budget";
 
-export type HistoryMessage = { role: "user" | "assistant"; content: string; question?: string; scoped?: boolean };
+export type HistoryMessage = { role: "user" | "assistant"; content: string; question?: string; scoped?: boolean; hasDocumentEvidence?: boolean };
 
 /** Turns the first message of a new chat into a short, readable title. */
 export function deriveTitle(query: string): string {
@@ -35,7 +35,10 @@ export async function loadChatContext(
 
   const afterId = chat.summarizedThroughId ?? 0;
   const rows = await db
-    .select({ role: chatMessagesTable.role, content: chatMessagesTable.content, attachment: chatMessagesTable.attachment, scope: chatMessagesTable.documentScope })
+    .select({ role: chatMessagesTable.role, content: chatMessagesTable.content, attachment: chatMessagesTable.attachment,
+      scope: chatMessagesTable.documentScope, hasDocumentEvidence: sql<boolean>`case
+        when jsonb_typeof(${chatMessagesTable.sources}) = 'array' then jsonb_array_length(${chatMessagesTable.sources}) > 0
+        else false end` })
     .from(chatMessagesTable)
     .where(
       and(
@@ -51,6 +54,7 @@ export async function loadChatContext(
       role: r.role as "user" | "assistant",
       content: withAttachment(r.content, r.attachment),
       ...(r.role === "user" && { question: r.content, scoped: Array.isArray(r.scope) && r.scope.length > 0 }),
+      ...(r.role === "assistant" && r.hasDocumentEvidence && { hasDocumentEvidence: true }),
     })),
     summary: chat.summary,
   };

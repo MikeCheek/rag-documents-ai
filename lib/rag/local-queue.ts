@@ -1,0 +1,231 @@
+// One request at a time to the local model server.
+//
+// llama-server splits one KV cache across its parallel slots, so two
+// requests running together can each run out of room ("Context size has
+// been exceeded") even though each prompt fits the window on its own. The
+// app sizes every prompt for the whole window, so it sends local requests
+// one after another: a chat turn, a background summary and a follow-up
+// question wait for each other instead of colliding.
+//
+// The lock is held until the response body has been read to the end (or
+// cancelled), because the server keeps working while it streams. The
+// background worker runs in the same process (instrumentation.ts), so one
+// in-memory queue covers every caller.
+//
+// The same wrapper retries once when the server reports that error before
+// sending any output: a request from outside the app (another program on
+// the same server) can still take the room.
+
+/** Longest a single request may hold the lock, so a body nobody reads can't block the rest. */
+const MAX_HOLD_MS = 10 * 60_000;
+/** Pause before the one retry, so whatever filled the cache can finish. */
+const RETRY_DELAY_MS = 1_500;
+
+const CONTEXT_EXCEEDED = /context size has been exceeded|exceed_context_size|exceeds? the available context size/i;
+
+type Waiter = { grant: () => void; signal?: AbortSignal | null };
+type QueueState = { busy: boolean; waiting: Waiter[] };
+
+// Kept on globalThis, not in module variables: Next.js bundles
+// instrumentation.ts (which starts the worker) separately from the route
+// handlers, so each bundle gets its own copy of this module. A module-level
+// queue would let a background summary and a chat answer run together.
+const STATE_KEY = Symbol.for("reading-room.local-llm-queue");
+const state: QueueState = ((globalThis as Record<symbol, unknown>)[STATE_KEY] as QueueState | undefined)
+  ?? ((globalThis as Record<symbol, unknown>)[STATE_KEY] = { busy: false, waiting: [] } as QueueState);
+const waiting = state.waiting;
+
+function next() {
+  const waiter = waiting.shift();
+  if (waiter) waiter.grant();
+  else state.busy = false;
+}
+
+/** Waits for the lock. Returns its release function (safe to call twice). */
+function acquire(signal?: AbortSignal | null): Promise<() => void> {
+  return new Promise((resolve, reject) => {
+    let released = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const release = () => {
+      if (released) return;
+      released = true;
+      if (timer) clearTimeout(timer);
+      next();
+    };
+    const grant = () => {
+      signal?.removeEventListener("abort", onAbort);
+      timer = setTimeout(release, MAX_HOLD_MS);
+      timer.unref?.();
+      resolve(release);
+    };
+    const waiter: Waiter = { grant, signal };
+    function onAbort() {
+      const i = waiting.indexOf(waiter);
+      if (i !== -1) waiting.splice(i, 1);
+      reject(signal?.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+    }
+    if (signal?.aborted) return onAbort();
+    if (!state.busy) {
+      state.busy = true;
+      grant();
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    waiting.push(waiter);
+    console.info(`Local model busy: request queued (${waiting.length} waiting).`);
+  });
+}
+
+/** How many requests are waiting for the local model (for tests and logs). */
+export function localQueueLength(): number {
+  return waiting.length + (state.busy ? 1 : 0);
+}
+
+/** A response whose body releases the lock when it ends, fails or is cancelled. */
+function releasingResponse(res: Response, prefix: Uint8Array[], reader: ReadableStreamDefaultReader<Uint8Array> | null, release: () => void): Response {
+  if (!reader) {
+    if (!res.body) {
+      release();
+      return res;
+    }
+    reader = res.body.getReader();
+  }
+  const queued = [...prefix];
+  const source = reader;
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const head = queued.shift();
+      if (head) return controller.enqueue(head);
+      try {
+        const { done, value } = await source.read();
+        if (done) {
+          release();
+          controller.close();
+        } else controller.enqueue(value);
+      } catch (error) {
+        release();
+        controller.error(error);
+      }
+    },
+    cancel(reason) {
+      release();
+      return source.cancel(reason);
+    },
+  });
+  return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+}
+
+/** True when a streamed `data:` line carries model output (text, reasoning or a tool call). */
+function hasOutput(line: string): boolean {
+  if (!line.startsWith("data:")) return false;
+  const data = line.slice(5).trim();
+  if (!data || data === "[DONE]") return false;
+  try {
+    const parsed = JSON.parse(data) as { choices?: { delta?: Record<string, unknown> }[] };
+    const delta = parsed.choices?.[0]?.delta;
+    if (!delta) return false;
+    return ["content", "reasoning_content", "reasoning", "tool_calls"].some((key) => {
+      const value = delta[key];
+      return Array.isArray(value) ? value.length > 0 : typeof value === "string" && value.length > 0;
+    });
+  } catch {
+    return false;
+  }
+}
+
+type Peek =
+  | { kind: "exceeded" }
+  | { kind: "pass"; prefix: Uint8Array[]; reader: ReadableStreamDefaultReader<Uint8Array> };
+
+/**
+ * Reads a streamed reply until the first output or an error. Nothing has
+ * reached the caller yet, so a context error found here can be retried.
+ */
+async function peekStream(body: ReadableStream<Uint8Array>): Promise<Peek> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const prefix: Uint8Array[] = [];
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return { kind: "pass", prefix, reader };
+    prefix.push(value);
+    text += decoder.decode(value, { stream: true });
+    const lines = text.split("\n");
+    text = lines.pop() ?? "";
+    for (const line of lines) {
+      if (CONTEXT_EXCEEDED.test(line)) {
+        await reader.cancel().catch(() => {});
+        return { kind: "exceeded" };
+      }
+      if (hasOutput(line)) return { kind: "pass", prefix, reader };
+    }
+  }
+}
+
+function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }, { once: true });
+  });
+}
+
+export type LocalQueueOptions = { retryDelayMs?: number };
+
+/**
+ * Wraps a fetch so local model requests run one at a time, and a reply
+ * that fails with a context error before any output is tried once more.
+ */
+export function serializedLocalFetch(base: typeof fetch, options: LocalQueueOptions = {}): typeof fetch {
+  const retryDelay = options.retryDelayMs ?? RETRY_DELAY_MS;
+  return async (input, init) => {
+    const signal = init?.signal;
+    const release = await acquire(signal);
+    // Only a request body that can be sent again (the SDKs send JSON strings).
+    const canRetry = init?.body == null || typeof init.body === "string";
+    try {
+      for (let attempt = 0; ; attempt++) {
+        const last = attempt > 0 || !canRetry;
+        const res = await base(input, init);
+        const streamed = (res.headers.get("content-type") ?? "").includes("event-stream");
+
+        if (streamed && res.body) {
+          const peek = await peekStream(res.body);
+          if (peek.kind === "exceeded" && !last) {
+            console.warn("Local model: context size exceeded before any output; retrying once.");
+            await sleep(retryDelay, signal);
+            continue;
+          }
+          if (peek.kind === "exceeded") {
+            // Out of retries: hand the caller the same error the server sent.
+            release();
+            return new Response(
+              `data: ${JSON.stringify({ error: { code: 500, message: "Context size has been exceeded.", type: "server_error" } })}\n\n`,
+              { status: res.status, statusText: res.statusText, headers: res.headers },
+            );
+          }
+          return releasingResponse(res, peek.prefix, peek.reader, release);
+        }
+
+        if (!res.ok && !last) {
+          const text = await res.text();
+          if (CONTEXT_EXCEEDED.test(text)) {
+            console.warn("Local model: context size exceeded; retrying once.");
+            await sleep(retryDelay, signal);
+            continue;
+          }
+          release();
+          return new Response(text, { status: res.status, statusText: res.statusText, headers: res.headers });
+        }
+        return releasingResponse(res, [], null, release);
+      }
+    } catch (error) {
+      release();
+      throw error;
+    }
+  };
+}

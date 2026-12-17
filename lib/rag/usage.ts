@@ -21,7 +21,8 @@ export async function logApiCall(
     | "review"
     | "daily_extract"
     | "follow_ups"
-    | "describe_image",
+    | "describe_image"
+    | "translate",
   options: { count?: number; tokensUsed?: number } = {}
 ) {
   try {

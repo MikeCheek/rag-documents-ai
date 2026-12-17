@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkMath from "remark-math";
 import remarkGfm from "remark-gfm";
 import rehypeKatex from "rehype-katex";
-import { Brain, ChevronDown, ChevronRight, Wrench, CheckCircle2, XCircle, MessageCircle } from "lucide-react";
+import { Brain, ChevronDown, ChevronRight, Wrench, CheckCircle2, XCircle, MessageCircle, Sparkles, Clock } from "lucide-react";
+import { activitySummary, agentStatus, timelineSegments } from "@/lib/agent-status";
 import type { AgentStep } from "@/types";
 import { normalizeMathDelimiters } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
@@ -83,8 +84,8 @@ function ReasoningRow({ content }: { content: string }) {
 export function LiveReasoning({ text }: { text: string }) {
   const tail = text.length > 600 ? `…${text.slice(-600)}` : text;
   return (
-    <div className="mb-3 flex items-start gap-2 rounded-lg border border-ink-600 bg-ink-800/60 px-3 py-2">
-      <Brain size={13} className="text-brass-300 mt-0.5 shrink-0 animate-pulse" />
+    <div className="flex items-start gap-2 py-1">
+      <Brain size={13} className="text-brass-300 mt-0.5 shrink-0 motion-safe:animate-pulse" />
       <p
         className="text-xs italic text-paper-400 leading-relaxed whitespace-pre-wrap max-h-24 overflow-hidden flex flex-col justify-end"
         style={{ maskImage: "linear-gradient(to bottom, transparent, black 40%)" }}
@@ -95,35 +96,168 @@ export function LiveReasoning({ text }: { text: string }) {
   );
 }
 
-export function AgentSteps({ steps, live }: { steps: AgentStep[]; live?: boolean }) {
-  const [expanded, setExpanded] = useState(!!live);
+/** The agent's live status: a playful verb that changes, what's actually happening, and the time. */
+export function AgentStatusLine({ stage, detail }: { stage?: string; detail?: string }) {
+  const status = agentStatus(stage, detail);
+  const [tick, setTick] = useState(0);
+  const [since, setSince] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  const key = `${stage}|${detail ?? ""}`;
+  // A new stage starts its own clock, and its verbs from a random one.
+  useEffect(() => {
+    setSince(Date.now());
+    setTick(Math.floor(Math.random() * 10));
+  }, [key]);
+  useEffect(() => {
+    const clock = setInterval(() => setNow(Date.now()), 1000);
+    const words = setInterval(() => setTick((t) => t + 1), 3200);
+    return () => { clearInterval(clock); clearInterval(words); };
+  }, []);
+  const seconds = Math.max(0, Math.round((now - since) / 1000));
+  const word = status.words.length ? status.words[tick % status.words.length] : "";
 
-  if (steps.length === 0) return null;
-
-  const toolCallCount = steps.filter((s) => s.type === "tool_call").length;
-  const reasoned = steps.some((s) => s.type === "reasoning");
-  const summary =
-    toolCallCount > 0
-      ? `${toolCallCount} tool call${toolCallCount === 1 ? "" : "s"}${reasoned ? ", with reasoning" : ""}`
-      : reasoned
-        ? "reasoning"
-        : `${steps.length} note${steps.length === 1 ? "" : "s"}`;
-
+  if (status.tone === "wait") {
+    return (
+      <span className="flex items-center gap-1.5 text-xs font-mono text-rust-400">
+        <Clock size={12} className="motion-safe:animate-pulse shrink-0" />
+        <span className="truncate">{status.hint}…</span>
+      </span>
+    );
+  }
   return (
-    <div className="mb-3 rounded-lg border border-ink-600 bg-ink-800/60 overflow-hidden">
+    <span className="flex min-w-0 items-center gap-1.5 text-xs" role="status" aria-live="polite">
+      <Sparkles size={12} className="text-brass-300 shrink-0 motion-safe:animate-pulse" />
+      {word && (
+        <span key={word} className="font-medium text-brass-300 motion-safe:animate-rise whitespace-nowrap">
+          {word}…
+        </span>
+      )}
+      {status.hint && <span className="truncate text-paper-300">{word ? "· " : ""}{status.hint}</span>}
+      {seconds >= 2 && <span className="font-mono text-paper-400 tabular-nums shrink-0">{seconds}s</span>}
+    </span>
+  );
+}
+
+/** One run of activity between the model's words: collapsed to a summary, or live. */
+function ActivityBlock({
+  steps,
+  live,
+  liveReasoning,
+  stage,
+  stageDetail,
+}: {
+  steps: AgentStep[];
+  live?: boolean;
+  liveReasoning?: string;
+  stage?: string;
+  stageDetail?: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const hasDetail = steps.length > 0 || !!liveReasoning;
+  const failed = steps.some((s) => s.type === "tool_result" && !s.success);
+  return (
+    <div className={cn(
+      "my-2 rounded-lg border bg-ink-800/60 overflow-hidden transition-colors",
+      live ? "border-brass-400/40" : "border-ink-600"
+    )}>
       <button
-        onClick={() => setExpanded((e) => !e)}
-        className="w-full flex items-center gap-1.5 px-3 py-1.5 text-xs text-paper-400 hover:text-paper-200 transition-colors"
+        type="button"
+        onClick={() => hasDetail && setExpanded((e) => !e)}
+        aria-expanded={hasDetail ? expanded : undefined}
+        className={cn(
+          "w-full flex items-center gap-1.5 px-3 py-1.5 text-left text-xs text-paper-400 transition-colors",
+          hasDetail ? "hover:text-paper-200" : "cursor-default"
+        )}
+        title={hasDetail ? (expanded ? "Hide the details" : "Show the tools and reasoning") : undefined}
       >
-        {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-        {live ? "Thinking..." : `Thinking (${summary})`}
+        {hasDetail ? (
+          expanded ? <ChevronDown size={12} className="shrink-0" /> : <ChevronRight size={12} className="shrink-0" />
+        ) : (
+          <span className="w-3 shrink-0" />
+        )}
+        {live ? (
+          <AgentStatusLine stage={stage} detail={stageDetail} />
+        ) : (
+          <span className="flex items-center gap-1.5 truncate">
+            {steps.some((s) => s.type === "tool_call") ? (
+              <Wrench size={12} className={cn("shrink-0", failed ? "text-rust-400" : "text-paper-400")} />
+            ) : (
+              <Brain size={12} className="shrink-0 text-paper-400" />
+            )}
+            <span className="truncate">{activitySummary(steps)}</span>
+          </span>
+        )}
       </button>
-      {expanded && (
+      {expanded && hasDetail && (
         <div className="px-3 pb-2.5 pt-0.5 border-t border-ink-700/60">
           {steps.map((step, i) => (
             <StepRow key={i} step={step} />
           ))}
+          {live && liveReasoning && <LiveReasoning text={liveReasoning} />}
         </div>
+      )}
+    </div>
+  );
+}
+
+/** The model's own words between rounds of tools: part of the answer. */
+function Narration({ content }: { content: string }) {
+  return (
+    <div className="prose-answer text-[15px] text-paper-300 leading-relaxed my-1">
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>
+        {normalizeMathDelimiters(content)}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
+/**
+ * The agent's turn as it happened: its own words, and between them the
+ * rounds of activity (collapsed, with a summary). While it works, the
+ * latest round shows what it's doing instead of its raw reasoning, which
+ * stays one click away.
+ */
+export function AgentTimeline({
+  steps,
+  live,
+  answering,
+  liveReasoning,
+  stage,
+  stageDetail,
+}: {
+  steps: AgentStep[];
+  /** The turn is still running. */
+  live?: boolean;
+  /** Text is streaming in below the timeline right now. */
+  answering?: boolean;
+  liveReasoning?: string;
+  stage?: string;
+  stageDetail?: string;
+}) {
+  const segments = timelineSegments(steps);
+  const working = !!live && !answering;
+  const last = segments[segments.length - 1];
+  // The live status joins the latest round of activity, or starts a new one
+  // after the model's words.
+  const liveIndex = working && last?.kind === "activity" ? segments.length - 1 : -1;
+  return (
+    <div className="mb-2">
+      {segments.map((segment, i) =>
+        segment.kind === "text" ? (
+          <Narration key={i} content={segment.content} />
+        ) : (
+          <ActivityBlock
+            key={i}
+            steps={segment.steps}
+            live={i === liveIndex}
+            liveReasoning={i === liveIndex ? liveReasoning : undefined}
+            stage={stage}
+            stageDetail={stageDetail}
+          />
+        )
+      )}
+      {working && liveIndex === -1 && (
+        <ActivityBlock key={segments.length} steps={[]} live liveReasoning={liveReasoning} stage={stage} stageDetail={stageDetail} />
       )}
     </div>
   );

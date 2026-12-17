@@ -61,7 +61,12 @@ export type { CitationCheck, CitationIssue } from "@/lib/rag/citation-check";
 import type { CitationCheck } from "@/lib/rag/citation-check";
 
 export type AgentStep =
-  | { type: "message"; content: string }
+  /**
+   * A note. With byModel, text the model wrote before calling tools: shown
+   * as part of the answer, between the rounds of activity. Without it, a
+   * note from the app (Shelf check, loaded tools, a failure diagnosis).
+   */
+  | { type: "message"; content: string; byModel?: boolean }
   /** The model's own reasoning for one round (Deep thinking / Deep research). */
   | { type: "reasoning"; content: string }
   | { type: "tool_call"; id: string; name: string; arguments: Record<string, unknown> }

@@ -358,13 +358,22 @@ export function ChatView({
       );
     }
 
-    function appendStep(step: AgentStep) {
+    // Adds a step at `index`, or at the end. The model's own text before a
+    // tool call is moved out of the live answer as soon as the call starts
+    // (see the tool_call case below), so the copy the server sends when
+    // the round ends is skipped.
+    function appendStep(step: AgentStep, index?: number) {
       setMessages((prev) =>
-        prev.map((m) =>
-          m.id === assistantId
-            ? { ...m, agentSteps: [...(m.agentSteps ?? []), step] }
-            : m
-        )
+        prev.map((m) => {
+          if (m.id !== assistantId) return m;
+          const steps = m.agentSteps ?? [];
+          if (step.type === "message" && step.byModel &&
+              steps.some((s) => s.type === "message" && s.byModel && s.content.trim() === step.content.trim())) return m;
+          const next = [...steps];
+          if (index !== undefined && index >= 0 && index <= next.length) next.splice(index, 0, step);
+          else next.push(step);
+          return { ...m, agentSteps: next };
+        })
       );
     }
 
@@ -379,6 +388,8 @@ export function ChatView({
           query: question,
           chatId: targetChatId ?? undefined,
           mode,
+          // For today's date in the agent's prompt ("next week" is relative).
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           editGroupId,
           documentIds: activeScope.length ? activeScope : undefined,
           image: sentImage ? { name: sentImage.name, mimeType: sentImage.mimeType, data: sentImage.dataUrl } : undefined,
@@ -416,7 +427,15 @@ export function ChatView({
           } else if (event.type === "sources") {
             update({ sources: event.sources as Source[], rerankMethod: event.rerankMethod });
           } else if (event.type === "agent_step") {
-            appendStep(event.step as AgentStep);
+            const step = event.step as AgentStep;
+            // The text streamed so far this round was the model saying what
+            // it's about to do: keep it in place, above the tool call.
+            if (step.type === "tool_call" && content.trim()) {
+              appendStep({ type: "message", content: content.trim(), byModel: true });
+              content = "";
+              update({ content });
+            }
+            appendStep(step, typeof event.index === "number" ? event.index : undefined);
             // A finished round of reasoning arrives as a step: stop showing it live.
             if ((event.step as AgentStep).type === "reasoning") update({ liveReasoning: undefined });
           } else if (event.type === "reasoning") {

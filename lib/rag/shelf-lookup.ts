@@ -152,6 +152,30 @@ export function isOverviewQuestion(query: string): boolean {
 }
 
 /**
+ * What's on the Shelf, for the agent's system prompt on every turn: the
+ * document count and names, newest first, within `maxChars`. Names only,
+ * never content, so the model can't mistake it for evidence (the
+ * failure described in docs/design/agent-router.md); list_documents and
+ * search_documents give it more.
+ */
+export async function shelfCatalog(documentIds: string[] | undefined, maxChars: number): Promise<string> {
+  const docs = await shelfDocuments(documentIds);
+  if (docs.length === 0) return "The Shelf has no searchable documents yet.";
+  const head = `The Shelf has ${docs.length} document${docs.length === 1 ? "" : "s"}${documentIds?.length ? " in this question's scope" : ""}`;
+  const names: string[] = [];
+  let used = head.length + 40;
+  for (const d of docs) {
+    const name = `"${clip(d.name, 70)}"`;
+    if (used + name.length + 2 > maxChars) break;
+    names.push(name);
+    used += name.length + 2;
+  }
+  const rest = docs.length - names.length;
+  if (names.length === 0) return `${head}. Call list_documents to see them.`;
+  return `${head}: ${names.join(", ")}${rest > 0 ? `, and ${rest} more (list_documents shows all)` : ""}.`;
+}
+
+/**
  * Every document (in scope) with its summary, within `maxChars`. Documents
  * without a summary yet are listed by name. Null when the Shelf is empty.
  */

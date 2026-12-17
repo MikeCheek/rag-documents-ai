@@ -5,10 +5,14 @@ import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { extractReasoningMiddleware, wrapLanguageModel } from "ai";
 import type { AppSettings } from "@/types";
 import { withReasoningContentAsReasoning } from "./think";
+import { serializedLocalFetch } from "./local-queue";
 
 type LlmSettings = Pick<AppSettings, "localLlm" | "openrouterModel">;
 
-const localFetch: typeof fetch = (input, init) => fetch(input, { ...init, redirect: "error" });
+// Every request to the local model goes through one queue, one at a time
+// (lib/rag/local-queue.ts): parallel requests share the server's KV cache
+// and can push each other out of it.
+const localFetch: typeof fetch = serializedLocalFetch((input, init) => fetch(input, { ...init, redirect: "error" }));
 
 export function getLlmClient(settings: LlmSettings) {
   return settings.localLlm ? getLocalLlmClient(settings.localLlm) : getOpenRouter();
@@ -99,6 +103,10 @@ export function getAgentModel(settings: LlmSettings, options: AgentModelOptions 
     apiKey: process.env.LOCAL_LLM_API_KEY || "local",
     baseURL: reachableUrl(settings.localLlm.baseUrl),
     fetch: withReasoningContentAsReasoning(localFetch),
+    // "strict" only adds stream_options.include_usage: llama.cpp sends token
+    // counts on a streamed reply only when asked, and without them agent
+    // rounds log no tokens (usage log, Langfuse traces).
+    compatibility: "strict",
     ...(options.skipLocalThinking && { extraBody: { chat_template_kwargs: { enable_thinking: false } } }),
   }).chat(settings.localLlm.model, reasoningSettings);
   return wrapLanguageModel({ model: local, middleware: extractReasoningMiddleware({ tagName: "think" }) });

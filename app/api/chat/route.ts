@@ -5,6 +5,7 @@ import { NextRequest } from "next/server";
 import { eq, inArray } from "drizzle-orm";
 import { getDb, chatsTable, chatMessagesTable, documentsTable } from "@/db";
 import { getLlmClient } from "@/lib/rag/clients";
+import { propagateAttributes } from "@langfuse/tracing";
 import { runRetrievalPipeline } from "@/lib/rag/pipeline";
 import { runAgentLoop } from "@/lib/agent/loop";
 import { getSettings } from "@/lib/rag/settings";
@@ -37,6 +38,8 @@ import {
 } from "@/lib/rag/answer-prompt";
 import { checkCitations, type CitationCheck } from "@/lib/rag/citation-check";
 import type { Source } from "@/types";
+import { readJson } from "@/lib/http/read-json";
+import { validTimeZone } from "@/lib/agent/today";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -46,6 +49,9 @@ export const maxDuration = 120;
 
 export async function POST(req: NextRequest) {
   markActivity();
+  // Parsed before the event stream starts, so a bad body is a plain 400.
+  const body = await readJson(req);
+  if (body instanceof Response) return body;
   const { stream, send, close } = createEventStream();
 
   // How full the chat's context is now, for the gauge under the prompt
@@ -70,7 +76,6 @@ export async function POST(req: NextRequest) {
     // For the error handler: a local server refusing an over-long request.
     let turnLocalLlm: AppSettings["localLlm"] = null;
     try {
-      const body = await req.json();
       const query: string = (body?.query ?? "").trim();
       chatId = typeof body?.chatId === "string" ? body.chatId : undefined;
       const mode: ChatMode = body?.mode === "agent" ? "agent" : "rag";
@@ -223,8 +228,15 @@ export async function POST(req: NextRequest) {
         // Mutually exclusive; research wins if a client sends both.
         const deepResearch = body?.deepResearch === true;
         const deepThinking = body?.deepThinking === true && !deepResearch;
+        // One Langfuse trace per turn, grouped by chat (lib/tracing.ts). A
+        // no-op when tracing is off.
+        const traceAttributes = {
+          traceName: deepResearch ? "agent: deep research" : deepThinking ? "agent: deep thinking" : "agent",
+          sessionId: activeChatId,
+          tags: [settings.localLlm ? "local" : "openrouter", settings.localLlm?.model ?? settings.openrouterModel],
+        };
         const { finalContent, steps, sources, webSources: foundWebSources, rerankMethod, llmCallCount: agentCalls, promptTokens, thinking, route } =
-          await runAgentLoop(
+          await propagateAttributes(traceAttributes, () => runAgentLoop(
           question,
           history,
           summary,
@@ -232,7 +244,7 @@ export async function POST(req: NextRequest) {
           settings,
           {
             onStage: (stage, detail) => send({ type: "stage", stage, detail }),
-            onStep: (step) => send({ type: "agent_step", step }),
+            onStep: (step, index) => send({ type: "agent_step", step, ...(index !== undefined && { index }) }),
             onToken: (content) => {
               partialAnswer += content;
               send({ type: "token", content });
@@ -246,8 +258,9 @@ export async function POST(req: NextRequest) {
             onReasoning: (text) => send({ type: "reasoning", text }),
           },
           timing,
-          { documentIds, abortSignal: req.signal, deepThinking, deepResearch, attachmentQuestion: attachment ? query : undefined }
-        );
+          { documentIds, abortSignal: req.signal, deepThinking, deepResearch, attachmentQuestion: attachment ? query : undefined,
+            timeZone: validTimeZone(body?.timeZone) }
+        ));
 
         const llmCallCount = agentCalls + compactionCalls;
         const durationMs = Date.now() - turnStartedAt;

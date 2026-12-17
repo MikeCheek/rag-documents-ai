@@ -2,11 +2,11 @@ import { generateText, streamText, tool, jsonSchema, stepCountIs, ToolChoiceViol
 import { getDb, toolCallLogTable } from "@/db";
 import { getAgentModel } from "@/lib/rag/clients";
 import { answerReserveTokens, contextLimitsFor, estimateTokens } from "@/lib/rag/context-budget";
-import { isOverviewQuestion, shelfLookup, type ShelfLookup } from "@/lib/rag/shelf-lookup";
+import { isOverviewQuestion, shelfCatalog, shelfLookup, type ShelfLookup } from "@/lib/rag/shelf-lookup";
 import { passageContextMode } from "@/lib/rag/passage-context";
 import { isLocalAiLab } from "@/lib/rag/local-context";
 import type { HistoryMessage } from "@/lib/rag/chats";
-import { chooseRoute, fallbackLookupInput, isSourceTool, ROUTER_POLICY_VERSION, routingText, routingUrl, sourceRoute, type SourceRoute } from "./route";
+import { applyToolIntent, chooseRoute, fallbackLookupInput, isSourceTool, ROUTER_POLICY_VERSION, routingText, routingUrl, sourceRoute, type SourceRoute } from "./route";
 import { logApiCall } from "@/lib/rag/usage";
 import type { TimingCollector } from "@/lib/rag/timing";
 import type { RerankResultMethod } from "@/lib/rag/rerank";
@@ -23,7 +23,12 @@ import {
   customToolToFunctionSchema,
   executeCustomTool,
 } from "./custom-tools";
-import { openMcpTools, type McpAgentTool } from "./mcp";
+import { definitionTokens, fitMcpTools, openMcpTools, type McpAgentTool } from "./mcp";
+import { detectToolIntent, formatToolCatalog, hasNearMatch, type CatalogTool } from "./tool-catalog";
+import { translateToEnglish } from "./translate";
+import { todayLine } from "./today";
+import { codeParameters, diagnoseToolFailure, lookupToolForParams } from "./tool-failure";
+import { looksNonEnglish } from "@/lib/rag/language";
 import { RICH_FORMATTING_GUIDE } from "@/lib/rich/prompt";
 import { listMemories, formatMemoriesForPrompt } from "./memory";
 
@@ -47,13 +52,16 @@ You also have persistent memory that carries across every future chat, not just 
 
 Be economical with tool calls: prefer one well-chosen query per distinct concept over several overlapping variations of the same query, and stop searching once you have enough information rather than re-querying for marginal gains. Never issue two searches that differ only slightly in wording — if a search didn't return what you needed, either try one genuinely different angle or move on.
 
+When you call a tool, set only the parameters the request needs. Leave optional filters (price limits, baggage, times, airlines, categories, ratings) unset unless the user asked for them: each one hides results, and a filter the user didn't ask for can hide the best answer. If you do apply a filter, say so in your answer.
+
 Once you have enough information, give a clear, well-organized final answer without calling any more tools. Cite passages you used with [1], [2], etc. matching the index shown next to each result — that numbering is consistent across every search you've made this turn, so the same source always has the same number. Web results have no number: cite a web page as a markdown link to its URL, e.g. [Page title](https://example.com), never as [n]. For math, chemistry, or nuclear notation, write LaTeX delimited with single dollar signs for inline (e.g. $E=mc^2$) and double dollar signs for standalone equations (e.g. $$...$$). Do not use \\( \\) or \\[ \\] delimiters.
 
 ${RICH_FORMATTING_GUIDE}`;
 
 export type AgentLoopCallbacks = {
   onStage: (stage: string, detail?: string) => void;
-  onStep: (step: AgentStep) => void;
+  /** A new step. `index` is where it goes in the list, when not at the end. */
+  onStep: (step: AgentStep, index?: number) => void;
   onToken: (content: string) => void;
   /** Discard the tokens streamed so far: they turned out to be preamble to
    *  a tool call, not the final answer. */
@@ -83,6 +91,15 @@ export type AgentLoopResult = {
   route?: AgentOptions["route"];
   replay?: { firstSource: SourceRoute; finished: boolean };
 };
+
+/** A custom or MCP tool, before it's turned into an AI SDK tool. */
+type ExtensionDef = CatalogTool & {
+  inputSchema: Record<string, unknown>;
+  run: (args: Record<string, unknown>) => Promise<ToolOutcome>;
+};
+
+/** Extensions this small are always sent whole: no catalog, no load_tools. */
+const EAGER_EXTENSION_TOKENS = 1_500;
 
 type ToolOutcome = {
   success: boolean;
@@ -244,8 +261,10 @@ type AgentLoopOptions = {
   routingMode?: "off" | "observe" | "on";
   /** Evaluation captures model tool requests without executing them. */
   probeFirstStep?: boolean;
-  replayEvaluation?: { webResults: ReadonlyMap<string, readonly string[]> };
+  replayEvaluation?: { webResults: ReadonlyMap<string, readonly string[]>; fastLocal?: boolean };
   attachmentQuestion?: string;
+  /** The user's time zone, from the browser, for today's date in the prompt. */
+  timeZone?: string;
 };
 
 export async function runAgentLoop(
@@ -312,7 +331,6 @@ async function runAgentTurn(
   // research (the superset) wins.
   const deepResearch = options.deepResearch ?? false;
   const deepThinking = (options.deepThinking ?? false) && !deepResearch;
-  const model = getAgentModel(settings, deepThinking || deepResearch ? { reasoning: { effort: "high" } } : {});
   const [customTools, connections] = options.replayEvaluation
     ? [[], new Map()] as const
     : await Promise.all([loadEnabledCustomTools(), loadConnections()]);
@@ -329,6 +347,10 @@ async function runAgentTurn(
   // Sized to the model's window (small for local models): how big one tool
   // result may be, and how big a whole request may grow.
   const limits = await contextLimitsFor(settings);
+  const normalReasoning = deepThinking || deepResearch ? { reasoning: { effort: "high" as const } } : {};
+  const isLab = !!settings.localLlm && isLocalAiLab(settings.localLlm);
+  const fastLocal = isLab && !deepThinking && !deepResearch && options.replayEvaluation?.fastLocal;
+  const model = getAgentModel(settings, fastLocal ? { skipLocalThinking: true } : normalReasoning);
   const toolResultMaxChars = Math.min(Math.max(Math.floor(limits.windowTokens * 3.5 * 0.2), 1_500), 60_000);
   const requestLimitTokens = limits.windowTokens - answerReserveTokens(limits.windowTokens);
   const webAvailable = builtinDefs.some((d) => d.function.name === "web_search");
@@ -346,9 +368,13 @@ async function runAgentTurn(
   const recentQuestions = history.filter(message => message.role === "user").slice(-2).reverse()
     .map(message => ({ query: message.question ?? message.content, scoped: message.scoped }));
   const previousQuestion = recentQuestions[0]?.query ?? null;
+  const previousDocumentEvidence = history.at(-1)?.hasDocumentEvidence;
+  const previousTopic = previousDocumentEvidence && previousQuestion && recentQuestions[1]
+    ? routingText(previousQuestion, recentQuestions[1].query, recentQuestions[1].scoped)
+    : previousQuestion;
   const routingQuery = options.attachmentQuestion ?? query;
   const searchText = routingEnabled && options.attachmentQuestion === undefined
-    ? routingText(query, previousQuestion, recentQuestions[0]?.scoped) : query;
+    ? routingText(query, previousTopic, recentQuestions[0]?.scoped) : query;
   const checkShelf = (text: string, includeSnippets: boolean): Promise<ShelfLookup | null> =>
     shelfLookup(text, {
       documentIds: options.documentIds,
@@ -364,19 +390,127 @@ async function runAgentTurn(
   const promptLookup = routerMode === "observe" && searchText !== query
     ? await checkShelf(query, false)
     : lookup;
-  const decision = routingEnabled ? chooseRoute({
+  const routeDecision = routingEnabled ? chooseRoute({
     query: routingQuery, previousQuestion, topSimilarity: lookup?.topSimilarity ?? null,
-    recentQuestions,
+    recentQuestions, previousDocumentEvidence,
     hasAttachment: options.attachmentQuestion !== undefined,
     hasDocuments: lookup ? lookup.documentCount > 0 : true,
     scoped: !!options.documentIds?.length, webAvailable,
     embeddingModel: process.env.EMBEDDING_MODEL?.trim() || undefined,
     passageContext: passageContextMode(),
   }) : undefined;
+
+  // Extension tools (custom HTTP tools and MCP servers). Every one is named
+  // in the tool catalog on every turn; full definitions are sent only for
+  // the ones loaded: all of them when they're small, otherwise the ones the
+  // request matches, plus any the model asks for with load_tools.
+  const builtinNameSet = new Set(builtinDefs.map((d) => d.function.name));
+  const extensionDefs: ExtensionDef[] = [];
+  for (const record of customTools) {
+    if (builtinNameSet.has(record.name)) continue;
+    const schema = customToolToFunctionSchema(record);
+    extensionDefs.push({
+      name: record.name, group: "Custom tools", description: schema.function.description,
+      inputSchema: schema.function.parameters as Record<string, unknown>,
+      run: (args) => executeCustomTool(record, args, record.connectionId ? connections.get(record.connectionId) : null),
+    });
+  }
+  for (const mcpTool of mcp.tools) {
+    if (builtinNameSet.has(mcpTool.name) || extensionDefs.some((e) => e.name === mcpTool.name)) continue;
+    extensionDefs.push({
+      name: mcpTool.name, group: mcpTool.server ?? mcpTool.name.split("__")[0], description: mcpTool.description,
+      inputSchema: mcpTool.inputSchema, run: (args) => mcpTool.call(args),
+    });
+  }
+  const extensionByName = new Map(extensionDefs.map((e) => [e.name, e]));
+  const shelfLine = options.replayEvaluation ? null
+    : await shelfCatalog(options.documentIds, small ? 600 : 1500).catch((err) => {
+      console.error("Shelf catalog failed:", err);
+      return null;
+    });
+  const catalogMaxChars = Math.min(Math.max(Math.floor(limits.windowTokens * 3.5 * 0.08), 800), 6_000);
+  // Extension definitions get at most a quarter of the window, and never
+  // more than half of what the prompt, built-in tools and conversation
+  // leave free: unbounded, one big server (lastminute.com's is 16,000
+  // tokens) fills a local model's window and no tool can be called at all.
+  const extensionBudgetTokens = Math.max(0, Math.min(
+    Math.floor(limits.windowTokens * 0.25),
+    Math.floor((requestLimitTokens
+      - estimateTokens([AGENT_SYSTEM_PROMPT, memorySection, summary, promptLookup?.text, deepInstructions, shelfLine].join("\n\n"))
+      - Math.ceil(catalogMaxChars / 3.5)
+      - estimateTokens(JSON.stringify(builtinDefs.map((d) => [d.function.description, d.function.parameters])))
+      - estimateTokens(JSON.stringify(history)) - estimateTokens(query)) / 2)
+  ));
+  const extensionTokens = extensionDefs.reduce((n, e) => n + definitionTokens(e), 0);
+  const loadEverything = extensionTokens <= Math.min(EAGER_EXTENSION_TOKENS, extensionBudgetTokens);
+  const deferredTools = extensionDefs.length > 0 && !loadEverything;
+  let preload: string[] = [];
+  // Tool names and descriptions are usually English: a request in another
+  // language is matched against them in translation. The conversation
+  // keeps the user's words, and the answer their language.
+  let translatedRequest: string | null = null;
+  // Whether a catalog tool might fit though none matched well enough to
+  // load: then a web search the request only implies is left to the agent.
+  let catalogMayFit = false;
+  if (deferredTools) {
+    const foreign = looksNonEnglish(query);
+    if (foreign) translatedRequest = await translateToEnglish(searchText, settings, options.abortSignal);
+    const intent = await detectToolIntent(translatedRequest ?? searchText, extensionDefs);
+    // An untranslated request can't be matched against English tools, so a
+    // low score says nothing.
+    catalogMayFit = (foreign && translatedRequest === null) || hasNearMatch(intent.scores);
+    // "What do my documents say about compliance?" is about the Shelf,
+    // unless it names the server.
+    const lowered = `${query}\n${translatedRequest ?? ""}`.toLowerCase();
+    const namesGroup = (name: string) => {
+      const group = extensionByName.get(name)!.group.toLowerCase().replace(/[-_]com$/u, "").replace(/[-_]/g, " ");
+      return group !== "custom tools" && lowered.includes(group);
+    };
+    preload = routeDecision?.signals.docRef ? intent.preload.filter(namesGroup) : intent.preload;
+  }
+  // A matched tool that takes codes or IDs from a lookup tool comes with it
+  // (search_flights' departure and arrival, from resolve_geography), and the
+  // prompt says to look them up: Qwen3 8B guessed airport codes from memory
+  // (TXL, CTN, CAT for Turin and Catania) in about a third of flight searches.
+  const extensionDescriptions = Object.fromEntries(extensionDefs.map((e) => [e.name, e.description]));
+  const codeLookups: { tool: string; params: string[]; lookup: string }[] = [];
+  for (const name of [...preload]) {
+    const tool = extensionByName.get(name)!;
+    const schema = tool.inputSchema as { properties?: Record<string, any>; required?: string[] };
+    const params = codeParameters(tool.description, schema);
+    if (!params.length) continue;
+    const siblings = extensionDefs.filter((e) => e.group === tool.group).map((e) => e.name);
+    const lookup = lookupToolForParams({ name, description: tool.description, schema }, params, siblings, extensionDescriptions);
+    if (!lookup) continue;
+    if (!preload.includes(lookup)) preload.push(lookup);
+    codeLookups.push({ tool: name, params, lookup });
+  }
+  const initialExtensions = fitMcpTools(
+    (loadEverything ? extensionDefs : preload.map((name) => extensionByName.get(name)!)),
+    loadEverything ? Number.POSITIVE_INFINITY : extensionBudgetTokens
+  ).tools.map((e) => e.name);
+  const decision = routeDecision && applyToolIntent(routeDecision, deferredTools ? initialExtensions : [], catalogMayFit);
+  const toolCatalog = deferredTools
+    ? formatToolCatalog(
+      [...builtinDefs.map((d): CatalogTool => ({ name: d.function.name, description: d.function.description, group: "Built-in" })), ...extensionDefs],
+      new Set(initialExtensions), catalogMaxChars)
+    : null;
+
   const activeRoute = routerMode === "observe" ? undefined : decision?.route;
   const systemPrompt = [
     `${AGENT_SYSTEM_PROMPT}${scopeSection}`,
+    options.replayEvaluation ? null : todayLine(options.timeZone),
+    shelfLine,
     promptLookup?.text,
+    toolCatalog,
+    translatedRequest
+      ? `The user's latest message in English, to help you choose tools: "${translatedRequest}". Write your answer in the language of the user's message, not in English.`
+      : null,
+    deferredTools && initialExtensions.length
+      ? `Loaded for this request because it matches them: ${initialExtensions.join(", ")}. Use them if they fit the request.`
+      : null,
+    ...codeLookups.filter((c) => initialExtensions.includes(c.tool)).map((c) =>
+      `${c.tool} takes ${c.params.join(" and ")} as codes or IDs. Unless the user wrote the code itself, first call ${c.lookup}${initialExtensions.includes(c.lookup) ? "" : " (load it with load_tools)"} with the place or name in the user's own words, and use the code it returns. Don't use codes from memory.`),
     activeRoute === "docs" || activeRoute === "both"
       ? "The app searches the Shelf before your first step. Use the resulting passages when relevant. If they do not answer the question, look elsewhere or say what could not be verified."
       : null,
@@ -389,6 +523,8 @@ async function runAgentTurn(
     .join("\n\n");
 
   const steps: AgentStep[] = [];
+  // Where the current round's steps start (set before each model call).
+  let roundStartIndex = 0;
   // Shown in the Thinking panel and saved with the message.
   for (const failure of mcp.failures) {
     const step: AgentStep = {
@@ -400,6 +536,16 @@ async function runAgentTurn(
   }
   if (lookup) {
     const step: AgentStep = { type: "message", content: describeLookup(lookup) };
+    steps.push(step);
+    callbacks.onStep(step);
+  }
+  if (translatedRequest) {
+    const step: AgentStep = { type: "message", content: `Matched the request against the tools in English: "${translatedRequest}".` };
+    steps.push(step);
+    callbacks.onStep(step);
+  }
+  if (deferredTools && initialExtensions.length) {
+    const step: AgentStep = { type: "message", content: `Loaded the tools that match the request: ${initialExtensions.join(", ")}.` };
     steps.push(step);
     callbacks.onStep(step);
   }
@@ -456,6 +602,8 @@ async function runAgentTurn(
   // buggy hand-rolled version did) would let a single over-eager response
   // blow straight through the intended limit.
   let toolCallsUsed = 0;
+  // Never unloaded by load_tools: the conversation already has their calls.
+  const calledTools = new Set<string>();
   const resultCache = new Map<string, ToolOutcome>();
 
   // Built-in search queries are case-insensitive, so "Foo" and "foo" are
@@ -478,6 +626,7 @@ async function runAgentTurn(
       const args = (rawInput && typeof rawInput === "object" ? rawInput : {}) as Record<string, unknown>;
 
       flushReasoning();
+      calledTools.add(name);
       const callStep: AgentStep = {
         type: "tool_call",
         id: `${name}-${steps.length}-${Date.now()}`,
@@ -558,6 +707,54 @@ async function runAgentTurn(
       }
 
       displayResult = capToolResult(displayResult, toolResultMaxChars);
+      // A failed call says whose fault it probably was: the arguments, the
+      // tool, or unclear (lib/agent/tool-failure.ts).
+      let failureStep: AgentStep | null = null;
+      if (!outcome.success && !cached && kind === "model") {
+        const extension = extensionByName.get(name);
+        const builtin = builtinDefs.find((d) => d.function.name === name);
+        const diagnosis = diagnoseToolFailure({
+          name, args,
+          error: typeof displayResult === "string" ? displayResult : JSON.stringify(displayResult ?? null),
+          schema: (extension?.inputSchema ?? builtin?.function.parameters) as any,
+          siblings: extension ? extensionDefs.filter((e) => e.group === extension.group).map((e) => e.name) : [],
+          catalog: extensionDefs.map((e) => e.name),
+          descriptions: extensionDescriptions,
+        });
+        // A tool the model named instead of calling is loaded for it.
+        if (deferredTools && diagnosis.misusedTools?.length) {
+          loadExtensions(diagnosis.misusedTools);
+          const loaded = diagnosis.misusedTools.filter((n) => loadedExtensions.has(n));
+          if (loaded.length) diagnosis.advice += ` ${loaded.join(" and ")} ${loaded.length === 1 ? "is" : "are"} loaded now.`;
+        }
+        // Lookup tools are loaded right away, so checking a code costs one
+        // call instead of a load_tools round first.
+        const lookups = (diagnosis.lookupTools ?? []).slice(0, diagnosis.confirmWith ? 1 : 2);
+        if (deferredTools && lookups.length && diagnosis.cause !== "tool") {
+          loadExtensions(lookups);
+          const loaded = lookups.filter((n) => loadedExtensions.has(n));
+          if (loaded.length) {
+            diagnosis.lookupTools = loaded;
+            diagnosis.advice += ` ${loaded.join(" and ")} ${loaded.length === 1 ? "is" : "are"} loaded now: call one to confirm a code or ID from the user's own words (a city, a name) before searching again. Don't trust codes from memory.`;
+          }
+        }
+        // The next round must call the lookup that clearly gives the suspect
+        // value: left to choose, a small model retried with another guess or
+        // told the user there was nothing.
+        const confirm = diagnosis.cause !== "tool" ? diagnosis.confirmWith : undefined;
+        if (confirm && (!deferredTools || loadedExtensions.has(confirm)) && !confirmedLookups.has(confirm)) {
+          confirmedLookups.add(confirm);
+          pendingLookup = confirm;
+        }
+        displayResult = displayResult && typeof displayResult === "object" && !Array.isArray(displayResult)
+          ? { ...(displayResult as Record<string, unknown>), diagnosis }
+          : { result: displayResult, diagnosis };
+        const why = { arguments: "probably wrong arguments", tool: "a problem on the tool's side", unclear: "unclear whether the arguments or the tool" }[diagnosis.cause];
+        failureStep = {
+          type: "message",
+          content: `${name} failed: ${why}.${diagnosis.check?.length ? ` To check: ${diagnosis.check.join("; ")}.` : ""}${diagnosis.lookupTools?.length ? ` Lookup tools: ${diagnosis.lookupTools.join(", ")}.` : ""}`,
+        };
+      }
       const resultForModel = cached
         ? { note: "Identical call already made this turn — reusing that result.", result: displayResult }
         : displayResult;
@@ -573,6 +770,10 @@ async function runAgentTurn(
       };
       steps.push(resultStep);
       callbacks.onStep(resultStep);
+      if (failureStep) {
+        steps.push(failureStep);
+        callbacks.onStep(failureStep);
+      }
       progressStage();
 
       return resultForModel;
@@ -602,31 +803,91 @@ async function runAgentTurn(
     });
   }
 
-  for (const customToolRecord of customTools) {
-    const schema = customToolToFunctionSchema(customToolRecord);
-    const execute = makeExecutor(customToolRecord.name, (args) =>
-      executeCustomTool(
-        customToolRecord,
-        args,
-        customToolRecord.connectionId ? connections.get(customToolRecord.connectionId) : null
-      )
-    );
-    toolMap[customToolRecord.name] = tool({
-      description: schema.function.description,
-      inputSchema: jsonSchema(schema.function.parameters as any),
-      execute: (input) => execute(input),
+  const extensionExecutors = new Map<string, ReturnType<typeof makeExecutor>>();
+  function registerExtension(def: Pick<ExtensionDef, "name" | "description" | "inputSchema">) {
+    const source = extensionByName.get(def.name)!;
+    let execute = extensionExecutors.get(def.name);
+    if (!execute) {
+      execute = makeExecutor(def.name, source.run);
+      extensionExecutors.set(def.name, execute);
+    }
+    const run = execute;
+    toolMap[def.name] = tool({
+      description: def.description,
+      inputSchema: jsonSchema(def.inputSchema as any),
+      execute: (input) => run(input),
     });
   }
-
-  for (const mcpTool of mcp.tools) {
-    if (toolMap[mcpTool.name]) continue; // a built-in or custom tool already has this name
-    const execute = makeExecutor(mcpTool.name, (args) => mcpTool.call(args));
-    toolMap[mcpTool.name] = tool({
-      description: mcpTool.description,
-      inputSchema: jsonSchema(mcpTool.inputSchema as any),
-      execute: (input) => execute(input),
+  // Every extension is declared, so a call to one is never "unknown"; only
+  // the loaded ones are sent (activeTools, in prepareStep below).
+  for (const def of extensionDefs) registerExtension(def);
+  const loadedExtensions = new Set<string>();
+  /** Loads `names` first, then keeps what was loaded before while it fits. */
+  function loadExtensions(names: string[]) {
+    const order = [...new Set([...names, ...[...loadedExtensions].filter((n) => calledTools.has(n)), ...loadedExtensions])]
+      .map((n) => extensionByName.get(n)!);
+    const fitted = fitMcpTools(order, loadEverything ? Number.POSITIVE_INFINITY : extensionBudgetTokens);
+    loadedExtensions.clear();
+    shortenedExtensions.clear();
+    for (const def of fitted.tools) {
+      loadedExtensions.add(def.name);
+      if (def !== extensionByName.get(def.name)) shortenedExtensions.add(def.name);
+      registerExtension(def); // shortened when the full definitions don't fit
+    }
+  }
+  /** Loaded tools sent with a shortened definition, said in the Thinking panel. */
+  const shortenedExtensions = new Set<string>();
+  const shortenedNote = () => shortenedExtensions.size
+    ? `Shortened to fit the context window (${extensionBudgetTokens.toLocaleString("en-US")} tokens for these tools): ${[...shortenedExtensions].join(", ")}.`
+    : "";
+  loadExtensions(initialExtensions);
+  if (shortenedNote()) {
+    const step: AgentStep = { type: "message", content: shortenedNote() };
+    steps.push(step);
+    callbacks.onStep(step);
+  }
+  if (deferredTools) {
+    const resolve = (name: string) => extensionByName.has(name) ? name
+      : extensionDefs.find((e) => e.name.split("__").at(-1) === name)?.name;
+    toolMap.load_tools = tool({
+      description: "Load tools from the tool catalog in the system prompt, so you can call them in your next step. Pass their exact names. Load only what the request needs: to stay within the context window, tools loaded earlier and not used yet may be unloaded.",
+      inputSchema: jsonSchema({
+        type: "object",
+        properties: { names: { type: "array", items: { type: "string" }, description: "Exact tool names from the catalog." } },
+        required: ["names"],
+      } as any),
+      execute: async (input: any) => {
+        const asked: string[] = Array.isArray(input?.names) ? input.names.filter((n: unknown) => typeof n === "string") : [];
+        const known = [...new Set(asked.map(resolve).filter((n): n is string => !!n))];
+        const unknown = asked.filter((n) => !resolve(n));
+        const before = new Set(loadedExtensions);
+        loadExtensions(known);
+        const loaded = known.filter((n) => loadedExtensions.has(n));
+        const tooLarge = known.filter((n) => !loadedExtensions.has(n));
+        const unloaded = [...before].filter((n) => !loadedExtensions.has(n));
+        const step: AgentStep = {
+          type: "message",
+          content: [
+            loaded.length ? `Loaded tools: ${loaded.join(", ")}.` : "No tools loaded.",
+            unloaded.length ? `Unloaded to make room: ${unloaded.join(", ")}.` : "",
+            unknown.length ? `Not in the catalog: ${unknown.join(", ")}.` : "",
+            shortenedNote(),
+          ].filter(Boolean).join(" "),
+        };
+        steps.push(step);
+        callbacks.onStep(step);
+        return {
+          loaded,
+          ...(tooLarge.length && { tooLarge, note: "Too large for the context window together with the other loaded tools." }),
+          ...(unloaded.length && { unloaded }),
+          ...(unknown.length && { unknown, unknownNote: "Not in the tool catalog. Use the exact names it lists." }),
+          next: loaded.length ? "Call the loaded tools in your next step." : "Answer with the tools you have.",
+        };
+      },
     });
   }
+  /** What each request sends: built-ins, loaded extensions, and load_tools. */
+  const activeNames = () => Object.keys(toolMap).filter((name) => !extensionByName.has(name) || loadedExtensions.has(name));
 
   const prefetched: ModelMessage[] = [];
   function addLookup(toolName: string, input: unknown, output: unknown) {
@@ -648,7 +909,7 @@ async function runAgentTurn(
   const firstWebTool = activeRoute === "web" || activeRoute === "both"
     ? routingUrl(routingQuery) && toolMap.fetch_web_page ? "fetch_web_page" : "web_search"
     : undefined;
-  const lookupModel = firstWebTool && settings.localLlm && isLocalAiLab(settings.localLlm)
+  const lookupModel = firstWebTool && isLab && !fastLocal
     ? getAgentModel(settings, { skipLocalThinking: true })
     : model;
 
@@ -656,10 +917,10 @@ async function runAgentTurn(
 
   // The part of every request that isn't messages: instructions plus the
   // tool definitions, which are re-sent each round.
-  const toolDefinitionsTokens = estimateTokens(
-    JSON.stringify(Object.values(toolMap).map((t: any) => [t.description, t.inputSchema?.jsonSchema]))
+  // Measured per round: load_tools changes which definitions are sent.
+  const fixedTokens = () => estimateTokens(systemPrompt) + estimateTokens(
+    JSON.stringify(activeNames().map((name) => [toolMap[name].description, toolMap[name].inputSchema?.jsonSchema]))
   );
-  const fixedTokens = estimateTokens(systemPrompt) + toolDefinitionsTokens;
 
   // Timed per LLM round-trip via onStepEnd, since streamText drives all
   // of them internally in one call — this is the only point we get a hook
@@ -670,6 +931,12 @@ async function runAgentTurn(
   let lastRoundEndedAt = Date.now();
   let completedRounds = 0;
   let rejectedRounds = 0;
+  // The model called a tool in a round that allowed none (see the stream loop).
+  let ignoredToolChoice = false;
+  // A lookup tool the next round must call, after a call with a suspect
+  // code failed (see the failure diagnosis); at most once per lookup tool.
+  let pendingLookup: string | null = null;
+  const confirmedLookups = new Set<string>();
 
   let forceFirstWebTool = !!firstWebTool;
   let firstRoundRestricted = false;
@@ -677,16 +944,106 @@ async function runAgentTurn(
   const conversation: ModelMessage[] = [
     ...history.map(({ role, content }) => ({ role, content })), { role: "user", content: query },
   ];
+  async function prepareRound({ messages, stepNumber }: { messages: ModelMessage[]; stepNumber: number }) {
+    const waitStartedAt = Date.now();
+    if (!settings.localLlm) await openrouterLimiter.waitForSlot(settings.openrouterPerMinuteCap, (waitMs) =>
+      callbacks.onStage("rate_limited", `waiting ${Math.ceil(waitMs / 1000)}s for OpenRouter's rate limit`)
+    );
+    const actuallyWaitedMs = Date.now() - waitStartedAt;
+    if (actuallyWaitedMs > 50) {
+      timing.record("rate_limit_wait", actuallyWaitedMs);
+      lastRoundEndedAt += actuallyWaitedMs;
+    }
+    // Budget used up: this round must be the answer. Without this the
+    // model can keep asking for tools (each "skipped") until the round
+    // backstop ends the turn with no answer at all. The tools stay
+    // declared (some providers reject tool history without them); the
+    // model is just not allowed to call one.
+    // Too big for the window (a small local model, or many large tool
+    // results): drop the oldest results first. If it still doesn't fit,
+    // this round must answer from what's already there.
+    // Some local models answer immediately when passages are visible.
+    // Hold the passages until the forced web round has returned, then
+    // restore them before the tool exchange that came from that round.
+    const restorePrefetch = stepNumber === 1 && firstRoundRestricted;
+    const inputMessages = restorePrefetch
+      ? [...conversation, ...prefetched, ...messages.slice(lookupMessageCount)]
+      : messages;
+    if (stepNumber === 0 && forceFirstWebTool && firstWebTool && toolCallsUsed < maxSteps) {
+      const lookupMessages: ModelMessage[] = [{ role: "user", content: routingQuery }];
+      // The small lookup prompt won't be held back by older turns or
+      // by the full set of tools that is needed later for synthesis.
+      if (previousQuestion && searchText !== query && options.attachmentQuestion === undefined) {
+        lookupMessages.unshift({ role: "user", content: previousQuestion });
+      }
+      lookupMessageCount = lookupMessages.length;
+      firstRoundRestricted = true;
+      const lookupInstruction = firstWebTool === "fetch_web_page"
+        ? "Call fetch_web_page with the URL in the user's latest question."
+        : "Call web_search now using a short public query. Leave out private names, file names, and quoted document text.";
+      return {
+        ...(settings.localLlm && { model: wrapLanguageModel({
+          model: lookupModel,
+          middleware: {
+            specificationVersion: "v4",
+            transformParams: async ({ params }) => ({
+              ...params, maxOutputTokens: Math.min(params.maxOutputTokens ?? 320, 320),
+            }),
+          },
+        }) }),
+        activeTools: [firstWebTool],
+        toolChoice: "required" as const,
+        instructions: `${lookupInstruction} Wait for the tool result before answering the user.`,
+        messages: lookupMessages,
+      };
+    }
+    const trimmed = trimToolResults(inputMessages, fixedTokens(), requestLimitTokens);
+    const stillTooBig = trimmed !== null && trimToolResults(trimmed, fixedTokens(), requestLimitTokens) !== null;
+    if (toolCallsUsed >= maxSteps || stillTooBig) {
+      if (stepNumber === 0) forceFirstWebTool = false;
+      return {
+        toolChoice: "none" as const,
+        instructions: `${systemPrompt}\n\n${BUDGET_EXHAUSTED_NOTE}`,
+        ...((trimmed || restorePrefetch) && { messages: trimmed ?? inputMessages }),
+      };
+    }
+    if (pendingLookup && activeNames().includes(pendingLookup)) {
+      const name = pendingLookup;
+      pendingLookup = null;
+      return {
+        activeTools: [name],
+        // "required" with one tool offered: llama.cpp handles it (the forced
+        // web search uses it), a named tool choice not everywhere.
+        toolChoice: "required" as const,
+        instructions: `${systemPrompt}\n\nThe last call probably used a wrong code or ID. Call ${name} now with the place or name in the user's own words, then call the failed tool again with the code it returns.`,
+        ...(trimmed && { messages: trimmed }),
+      };
+    }
+    if (stepNumber === 0 && activeRoute === "none") {
+      return {
+        activeTools: activeNames().filter(name => !isSourceTool(name)),
+        instructions: `${systemPrompt}\n\nStart this direct task without a Shelf or web lookup. Use an available tool if the task needs it.`,
+        ...(trimmed && { messages: trimmed }),
+      };
+    }
+    if (stepNumber === 1 && activeRoute === "none") return { instructions: systemPrompt, ...(trimmed && { messages: trimmed }) };
+    if (restorePrefetch) return { instructions: systemPrompt, messages: trimmed ?? inputMessages };
+    return trimmed ? { messages: trimmed } : undefined;
+  }
+
   const startStream = () => streamText({
     model,
     system: systemPrompt,
     messages: [...conversation, ...prefetched],
     tools: toolMap,
     temperature: 0.3,
+    // Named in Langfuse traces (lib/tracing.ts); ignored when tracing is off.
+    telemetry: { functionId: "agent" },
     maxOutputTokens: options.probeFirstStep ? 1500 : undefined,
     // Generous round-based backstop only — the real, correctness-critical
     // limit is the per-tool-call cap enforced inside each execute() above.
-    stopWhen: stepCountIs(options.probeFirstStep ? 1 : maxSteps + 4),
+    // load_tools rounds aren't tool calls, so they get room of their own.
+    stopWhen: stepCountIs(options.probeFirstStep ? 1 : maxSteps + (deferredTools ? 6 : 4)),
     abortSignal: options.abortSignal,
     // Awaited before every round's model call (including the first) — the
     // only hook available for gating individual round-trips now that the
@@ -695,79 +1052,12 @@ async function runAgentTurn(
     // "llm_call" duration (by fast-forwarding lastRoundEndedAt past it),
     // recorded as its own "rate_limit_wait" entry instead — otherwise a
     // long queue wait would masquerade as slow model latency on the chart.
-    prepareStep: async ({ messages, stepNumber }) => {
-      const waitStartedAt = Date.now();
-      if (!settings.localLlm) await openrouterLimiter.waitForSlot(settings.openrouterPerMinuteCap, (waitMs) =>
-        callbacks.onStage("rate_limited", `waiting ${Math.ceil(waitMs / 1000)}s for OpenRouter's rate limit`)
-      );
-      const actuallyWaitedMs = Date.now() - waitStartedAt;
-      if (actuallyWaitedMs > 50) {
-        timing.record("rate_limit_wait", actuallyWaitedMs);
-        lastRoundEndedAt += actuallyWaitedMs;
-      }
-      // Budget used up: this round must be the answer. Without this the
-      // model can keep asking for tools (each "skipped") until the round
-      // backstop ends the turn with no answer at all. The tools stay
-      // declared (some providers reject tool history without them); the
-      // model is just not allowed to call one.
-      // Too big for the window (a small local model, or many large tool
-      // results): drop the oldest results first. If it still doesn't fit,
-      // this round must answer from what's already there.
-      // Some local models answer immediately when passages are visible.
-      // Hold the passages until the forced web round has returned, then
-      // restore them before the tool exchange that came from that round.
-      const restorePrefetch = stepNumber === 1 && firstRoundRestricted;
-      const inputMessages = restorePrefetch
-        ? [...conversation, ...prefetched, ...messages.slice(lookupMessageCount)]
-        : messages;
-      if (stepNumber === 0 && forceFirstWebTool && firstWebTool && toolCallsUsed < maxSteps) {
-        const lookupMessages: ModelMessage[] = [{ role: "user", content: routingQuery }];
-        // The small lookup prompt won't be held back by older turns or
-        // by the full set of tools that is needed later for synthesis.
-        if (previousQuestion && searchText !== query && options.attachmentQuestion === undefined) {
-          lookupMessages.unshift({ role: "user", content: previousQuestion });
-        }
-        lookupMessageCount = lookupMessages.length;
-        firstRoundRestricted = true;
-        const lookupInstruction = firstWebTool === "fetch_web_page"
-          ? "Call fetch_web_page with the URL in the user's latest question."
-          : "Call web_search now using a short public query. Leave out private names, file names, and quoted document text.";
-        return {
-          ...(settings.localLlm && { model: wrapLanguageModel({
-            model: lookupModel,
-            middleware: {
-              specificationVersion: "v4",
-              transformParams: async ({ params }) => ({
-                ...params, maxOutputTokens: Math.min(params.maxOutputTokens ?? 320, 320),
-              }),
-            },
-          }) }),
-          activeTools: [firstWebTool],
-          toolChoice: "required" as const,
-          instructions: `${lookupInstruction} Wait for the tool result before answering the user.`,
-          messages: lookupMessages,
-        };
-      }
-      const trimmed = trimToolResults(inputMessages, fixedTokens, requestLimitTokens);
-      const stillTooBig = trimmed !== null && trimToolResults(trimmed, fixedTokens, requestLimitTokens) !== null;
-      if (toolCallsUsed >= maxSteps || stillTooBig) {
-        if (stepNumber === 0) forceFirstWebTool = false;
-        return {
-          toolChoice: "none" as const,
-          instructions: `${systemPrompt}\n\n${BUDGET_EXHAUSTED_NOTE}`,
-          ...((trimmed || restorePrefetch) && { messages: trimmed ?? inputMessages }),
-        };
-      }
-      if (stepNumber === 0 && activeRoute === "none") {
-        return {
-          activeTools: Object.keys(toolMap).filter(name => !isSourceTool(name)),
-          instructions: `${systemPrompt}\n\nStart this direct task without a Shelf or web lookup. Use an available tool if the task needs it.`,
-          ...(trimmed && { messages: trimmed }),
-        };
-      }
-      if (stepNumber === 1 && activeRoute === "none") return { instructions: systemPrompt, ...(trimmed && { messages: trimmed }) };
-      if (restorePrefetch) return { instructions: systemPrompt, messages: trimmed ?? inputMessages };
-      return trimmed ? { messages: trimmed } : undefined;
+    // Each round sends only the active tools (built-ins, loaded extensions,
+    // load_tools) unless a branch below narrows them further.
+    prepareStep: async (stepInput) => {
+      roundStartIndex = steps.length;
+      const prepared = await prepareRound(stepInput);
+      return { activeTools: activeNames(), ...prepared };
     },
     // Errors arrive as "error" parts in fullStream below, which rethrows
     // them; the SDK's default handler would only log them a second time.
@@ -781,13 +1071,21 @@ async function runAgentTurn(
       }
       completedRounds++;
 
-      // Text from a round that went on to call tools is the model thinking
-      // out loud, not the answer — keep it in the Thinking panel.
+      // Text from a round that went on to call tools is the model saying
+      // what it's about to do. It's shown between the rounds of activity,
+      // so it goes before this round's tool calls (which were recorded
+      // while the round was still streaming).
       const calledTools = step?.toolCalls && step.toolCalls.length > 0;
       if (calledTools && step?.text && step.text.trim()) {
-        const messageStep: AgentStep = { type: "message", content: step.text };
-        steps.push(messageStep);
-        callbacks.onStep(messageStep);
+        const messageStep: AgentStep = { type: "message", content: step.text.trim(), byModel: true };
+        const firstCall = steps.findIndex((s, i) => i >= roundStartIndex && s.type === "tool_call");
+        if (firstCall === -1) {
+          steps.push(messageStep);
+          callbacks.onStep(messageStep);
+        } else {
+          steps.splice(firstCall, 0, messageStep);
+          callbacks.onStep(messageStep, firstCall);
+        }
       }
     },
   });
@@ -871,10 +1169,39 @@ async function runAgentTurn(
       result = startStream();
       continue;
     }
+    // A round told to answer without tools (the budget is spent, or the
+    // request no longer fits) called one anyway. Since AI SDK 7.1 that
+    // throws; the turn ends as "couldn't finish", keeping its steps,
+    // instead of failing.
+    if (ToolChoiceViolationError.isInstance(err)) {
+      ignoredToolChoice = true;
+      break;
+    }
     throw err;
   }
 
   flushReasoning();
+
+  if (ignoredToolChoice && !options.abortSignal?.aborted) {
+    // result.steps/result.text don't settle after the error, so the round
+    // counter stands in, plus the round that broke the rule.
+    for (let i = 0; i <= completedRounds; i++) logApiCall(settings.localLlm ? "local" : "openrouter", "agent_step");
+    const finalContent = "I wasn't able to finish within the step limit.";
+    callbacks.onTokenReset();
+    callbacks.onToken(finalContent);
+    return {
+      finalContent,
+      steps,
+      sources: sourceRegistry.getAll(),
+      webSources: sourceRegistry.getWebSources(),
+      rerankMethod,
+      llmCallCount: completedRounds + 1 + rejectedRounds,
+      promptTokens: null,
+      thinking: deepThinking ? (sawReasoning ? "native" : null) : null,
+      route: routeRecord(false),
+      ...(options.replayEvaluation && { replay: { firstSource: sourceRoute(firstTools), finished: false } }),
+    };
+  }
 
   if (options.abortSignal?.aborted) {
     // result.steps/result.text never settle normally after an abort, so
@@ -933,6 +1260,7 @@ async function runAgentTurn(
         system: REVIEW_PROMPT,
         prompt: reviewRequest(query, finalContent, gatherEvidence(sourceRegistry.getAll(), steps, evidenceChars)),
         temperature: 0.2,
+        telemetry: { functionId: "agent-review" },
         abortSignal: options.abortSignal,
       });
       reviewCalls = 1;

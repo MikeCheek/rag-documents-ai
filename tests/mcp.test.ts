@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   connectMcpServer,
+  fitMcpTools,
   listServerTools,
   mcpResultToText,
   mcpToolName,
+  type McpAgentTool,
   type McpServerConfig,
 } from "@/lib/agent/mcp";
 import { startTestMcpServer } from "./helpers/mcp-server";
@@ -80,5 +82,67 @@ describe("helpers", () => {
       })
     ).toBe("Hello\n\n[image: image/png]\n\nfile body");
     expect(mcpResultToText({ content: [], structuredContent: { a: 1 } })).toBe('{"a":1}');
+  });
+});
+
+describe("fitMcpTools", () => {
+  const tool = (name: string, description: string, properties: Record<string, unknown> = {}, required: string[] = []): McpAgentTool => ({
+    name, description, inputSchema: { type: "object", properties, required },
+    call: async () => ({ success: true, result: null }),
+  });
+  const flights = tool(
+    "search_flights",
+    [
+      "Search flights with filters.",
+      "═".repeat(40),
+      ...Array.from({ length: 40 }, (_, i) => `Background note ${i}: ${"general advice ".repeat(6)}`),
+      "- start_date: YYYY-MM-DD. end_date: YYYY-MM-DD for a return trip, empty for one way.",
+      "- sort: price | duration",
+    ].join("\n"),
+    {
+      start_date: { type: "string", title: "Start", description: "x".repeat(400) },
+      end_date: { type: "string", examples: ["2027-01-01"] },
+      sort: { type: "string" },
+      title: { type: "string" },
+    },
+    ["start_date"],
+  );
+  const small = (name: string) => tool(name, `${name} does one small thing.`);
+  const tokens = (t: McpAgentTool) => Math.ceil(JSON.stringify([t.description, t.inputSchema]).length / 3.5);
+
+  it("leaves tools that fit untouched", () => {
+    const tools = [flights, small("a")];
+    expect(fitMcpTools(tools, 100_000)).toEqual({ tools, dropped: [] });
+  });
+
+  it("keeps the best match whole and lets the others give way", () => {
+    const { tools, dropped } = fitMcpTools([flights, small("a"), small("b")], tokens(flights) + tokens(small("a")) + 2);
+    expect(tools[0]).toBe(flights);
+    expect(tools.map((t) => t.name)).toEqual(["search_flights", "a"]);
+    expect(dropped).toEqual(["b"]);
+  });
+
+  it("shortens a tool that doesn't fit whole, keeping its parameter lines and property names", () => {
+    const { tools, dropped } = fitMcpTools([flights], tokens(flights) - 50);
+    expect(dropped).toEqual([]);
+    const short = tools[0];
+    expect(short.description).toContain("Search flights with filters.");
+    expect(short.description).toContain("end_date: YYYY-MM-DD for a return trip, empty for one way.");
+    expect(short.description).toContain("- sort: price | duration");
+    expect(short.description).not.toContain("═");
+    expect(short.description.length).toBeLessThanOrEqual(1_220);
+    const schema = short.inputSchema as any;
+    expect(Object.keys(schema.properties)).toEqual(["start_date", "end_date", "sort", "title"]);
+    expect(schema.properties.start_date.description.length).toBeLessThanOrEqual(120);
+    expect(schema.properties.start_date.title).toBeUndefined();
+    expect(schema.properties.end_date.examples).toBeUndefined();
+    expect(schema.required).toEqual(["start_date"]);
+  });
+
+  it("leaves out what doesn't fit even shortened", () => {
+    const fitted = fitMcpTools([flights, small("a")], tokens(small("a")) + 1);
+    expect(fitted.tools.map((t) => t.name)).toEqual(["a"]);
+    expect(fitted.dropped).toEqual(["search_flights"]);
+    expect(fitMcpTools([flights], 0)).toMatchObject({ tools: [], dropped: ["search_flights"] });
   });
 });

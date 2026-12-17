@@ -14,11 +14,11 @@ import { MermaidDiagram } from "./rich/MermaidDiagram";
 import { CodeBlock } from "./rich/CodeBlock";
 import { SandboxFigures } from "./rich/SandboxFigures";
 import "highlight.js/styles/github-dark.css";
-import { AlertTriangle, CornerDownRight, Bot, BookOpen, Clock, Copy, Check, Pencil, ChevronLeft, ChevronRight, Library, Shrink } from "lucide-react";
+import { AlertTriangle, CornerDownRight, Bot, BookOpen, Clock, Copy, Check, Pencil, ChevronLeft, ChevronRight, Library } from "lucide-react";
 import type { AgentOptions, ChatMessage, CitationCheck, RetrievalCheck, Source, WebSource } from "@/types";
 import { normalizeMathDelimiters } from "@/lib/markdown";
 import { PipelineStatus } from "./PipelineStatus";
-import { AgentSteps, LiveReasoning } from "./AgentSteps";
+import { AgentTimeline } from "./AgentSteps";
 import { WebSources, type AddToShelfResult } from "./WebSources";
 import { SpeakButton } from "./SpeakButton";
 import { cn, formatDuration, formatClockTime, formatPages } from "@/lib/utils";
@@ -139,42 +139,6 @@ function ModeBadge({
       )}
     </div>
   );
-}
-
-function AgentStageLine({ stage, detail }: { stage: string; detail?: string }) {
-  if (stage === "rate_limited") {
-    return (
-      <p className="text-sm text-rust-400 font-mono flex items-center gap-1.5">
-        <Clock size={12} className="animate-pulse" />
-        {detail ?? "Waiting for rate limit..."}
-      </p>
-    );
-  }
-  if (stage === "compacting") {
-    return (
-      <p className="text-sm text-brass-300 font-mono flex items-center gap-1.5">
-        <Shrink size={12} className="animate-pulse" />
-        Compacting the conversation...
-      </p>
-    );
-  }
-  const label =
-    stage === "reasoning"
-      ? "Reasoning..."
-      : stage === "reviewing"
-      ? "Reviewing the draft against the sources..."
-      : stage === "checking_pdfs"
-      ? "Checking web results for PDFs..."
-      : stage === "deep_research"
-      ? `Researching${detail ? ` · ${detail}` : ""}...`
-      : stage === "calling_tool"
-      ? `Calling ${detail}...`
-      : stage === "generating"
-      ? "Writing answer..."
-      : stage === "describing"
-      ? "Looking at the image..."
-      : `Thinking${detail ? ` (${detail})` : ""}...`;
-  return <p className="text-sm text-paper-400 font-mono animate-pulse">{label}</p>;
 }
 
 function MessageBubbleView({
@@ -343,8 +307,9 @@ function MessageBubbleView({
   const isAgent = message.mode === "agent";
   const agentSteps = message.agentSteps ?? [];
   const hasSteps = agentSteps.length > 0;
-  const showStageOnly =
-    message.isStreaming && !message.content && !hasSteps && !message.liveReasoning && message.stage;
+  // RAG answers show the pipeline's stage until text arrives; the agent's
+  // timeline shows its own live status.
+  const showStageOnly = !isAgent && message.isStreaming && !message.content && message.stage;
   const sourceCount = message.sources?.length ?? 0;
   // The latest onCiteClick without changing the context value on every
   // render (the parent passes a new arrow each time).
@@ -379,23 +344,18 @@ function MessageBubbleView({
               )}
 
               {showStageOnly ? (
-                isAgent ? (
-                  <AgentStageLine stage={message.stage!} detail={message.stageDetail} />
-                ) : (
-                  <PipelineStatus stage={message.stage!} detail={message.stageDetail} kind="chat" />
-                )
+                <PipelineStatus stage={message.stage!} detail={message.stageDetail} kind="chat" />
               ) : (
                 <>
-                  {isAgent && hasSteps && (
-                    <AgentSteps steps={agentSteps} live={message.isStreaming} />
-                  )}
-
-                  {isAgent && message.isStreaming && message.liveReasoning && (
-                    <LiveReasoning text={message.liveReasoning} />
-                  )}
-
-                  {isAgent && message.isStreaming && !message.content && message.stage && (
-                    <AgentStageLine stage={message.stage} detail={message.stageDetail} />
+                  {isAgent && (hasSteps || message.isStreaming) && (
+                    <AgentTimeline
+                      steps={agentSteps}
+                      live={message.isStreaming}
+                      answering={!!message.content}
+                      liveReasoning={message.liveReasoning}
+                      stage={message.stage}
+                      stageDetail={message.stageDetail}
+                    />
                   )}
                   {isAgent && message.isStreaming && message.content && message.stage === "reviewing" && (
                     <p className="mb-2 text-xs text-brass-300 font-mono animate-pulse">
@@ -413,7 +373,7 @@ function MessageBubbleView({
                         {prepareContent(message.content)}
                       </ReactMarkdown>
                     </BubbleContext.Provider>
-                    {message.isStreaming && (
+                    {message.isStreaming && (!isAgent || message.content) && (
                       <span className="inline-block w-1.5 h-4 bg-brass-400 align-middle ml-0.5 animate-blink" />
                     )}
                   </div>
