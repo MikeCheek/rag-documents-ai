@@ -4,13 +4,16 @@ import { getDb, apiConnectionsTable } from "@/db";
 import { validateConnection } from "@/lib/agent/connections";
 import { ValidationError } from "@/lib/agent/tool-validation";
 import { mergeSecrets } from "@/lib/agent/mcp-validation";
+import { readJson } from "@/lib/http/read-json";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   try {
-    const patch = validateConnection(await req.json(), true);
+    const raw = await readJson(req);
+    if (raw instanceof Response) return raw;
+    const patch = validateConnection(raw, true);
     if (Object.keys(patch).length === 0) return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
     const db = getDb();
     if (patch.headers !== undefined) {

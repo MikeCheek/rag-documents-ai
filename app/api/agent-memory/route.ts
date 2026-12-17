@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { listMemories, saveMemory } from "@/lib/agent/memory";
+import { readJson } from "@/lib/http/read-json";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,7 +19,8 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const body = await readJson(req);
+    if (body instanceof Response) return body;
     const content = String(body?.content ?? "").trim();
     if (!content) {
       return NextResponse.json({ error: "Content can't be empty" }, { status: 400 });

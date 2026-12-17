@@ -3,6 +3,7 @@ import { getDb, agentToolsTable, apiConnectionsTable } from "@/db";
 import { listConnectionRecords, validateConnection } from "@/lib/agent/connections";
 import { validateTool, ValidationError } from "@/lib/agent/tool-validation";
 import { isBuiltinTool } from "@/lib/agent/tools";
+import { readJson } from "@/lib/http/read-json";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +23,8 @@ export async function GET() {
  */
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const body = await readJson(req);
+    if (body instanceof Response) return body;
     const connection = validateConnection(body);
     const tools = (Array.isArray(body?.tools) ? body.tools : []).map((t: any) =>
       validateTool({ ...t, connectionId: "pending" })

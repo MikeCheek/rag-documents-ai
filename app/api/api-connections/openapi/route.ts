@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { importSpec, parseSpecText } from "@/lib/agent/openapi";
+import { readJson } from "@/lib/http/read-json";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,7 +14,8 @@ const MAX_SPEC_BYTES = 5 * 1024 * 1024;
  */
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const body = await readJson(req);
+    if (body instanceof Response) return body;
     const specUrl = typeof body?.url === "string" && body.url.trim() ? body.url.trim() : undefined;
     let text = typeof body?.text === "string" ? body.text : "";
 

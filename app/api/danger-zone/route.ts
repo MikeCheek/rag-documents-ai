@@ -10,6 +10,7 @@ import {
   settingsTable,
 } from "@/db";
 import { DEFAULT_LIMITS } from "@/lib/rag/settings";
+import { readJson } from "@/lib/http/read-json";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,7 +30,8 @@ type Action = (typeof VALID_ACTIONS)[number];
 // sure" here; that already happened client-side.
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const body = await readJson(req);
+    if (body instanceof Response) return body;
     const action = body?.action as Action;
 
     if (!VALID_ACTIONS.includes(action)) {

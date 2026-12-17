@@ -4,6 +4,7 @@ import { getDb, chatMessagesTable } from "@/db";
 import { getSettings } from "@/lib/rag/settings";
 import { generateFollowUps } from "@/lib/rag/follow-ups";
 import { describeError } from "@/lib/db-errors";
+import { readJson } from "@/lib/http/read-json";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,7 +15,9 @@ export const dynamic = "force-dynamic";
  */
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   try {
-    const { messageId } = await req.json();
+    const body = await readJson(req);
+    if (body instanceof Response) return body;
+    const messageId = body?.messageId;
     const id = Number(messageId);
     if (!Number.isInteger(id)) return NextResponse.json({ error: "messageId is required" }, { status: 400 });
 

@@ -1,5 +1,12 @@
 -- Ingestion jobs, runtime settings, usage, and sign-in protection.
 
+CREATE TABLE IF NOT EXISTS automation_endpoints (
+    slug text PRIMARY KEY,
+    token_digest text NOT NULL,
+    operations text[] NOT NULL,
+    created_at timestamp NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     id integer NOT NULL,
     cohere_monthly_cap integer DEFAULT 1000 NOT NULL,

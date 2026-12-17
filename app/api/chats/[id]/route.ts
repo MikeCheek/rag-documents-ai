@@ -4,6 +4,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { getDb, chatsTable, chatMessagesTable } from "@/db";
 import { getContextUsage } from "@/lib/rag/chats";
 import { getSettings } from "@/lib/rag/settings";
+import { readJson } from "@/lib/http/read-json";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -57,7 +58,8 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   try {
-    const body = await req.json();
+    const body = await readJson(req);
+    if (body instanceof Response) return body;
     const patch: { title?: string; pinned?: boolean } = {};
 
     if (typeof body?.title === "string") {

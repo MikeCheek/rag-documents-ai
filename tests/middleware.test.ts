@@ -44,6 +44,12 @@ describe("middleware", () => {
       expect(await res.json()).toEqual({ error: "Not signed in." });
     });
 
+    it("delegates automation URLs to their token guard and protects endpoint management", async () => {
+      process.env.APP_PASSWORD = "s3cret";
+      expect((await middleware(request("/api/endpoints/router-trial/chat"))).headers.get("x-middleware-next")).toBe("1");
+      expect((await middleware(request("/api/automation-endpoints"))).status).toBe(401);
+    });
+
     it("lets the login page and sign-in endpoints through", async () => {
       process.env.APP_PASSWORD = "s3cret";
       for (const path of ["/login", "/api/auth/login", "/api/auth/logout"]) {

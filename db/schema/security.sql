@@ -9,7 +9,7 @@ BEGIN
         FROM pg_class
         WHERE relnamespace = 'public'::regnamespace
           AND relname IN (
-              'agent_memories', 'agent_tools', 'api_calls', 'api_connections',
+              'agent_memories', 'agent_tools', 'api_calls', 'api_connections', 'automation_endpoints',
               'chat_messages', 'chats', 'chunks', 'daily_extracts', 'document_files',
               'document_images', 'documents', 'guide_documents', 'jobs', 'login_failures',
               'mcp_servers', 'push_keys', 'push_subscriptions', 'review_cards',

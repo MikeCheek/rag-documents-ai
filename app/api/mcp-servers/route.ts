@@ -3,6 +3,7 @@ import { getDb, mcpServersTable } from "@/db";
 import { loadMcpServers, stdioAllowed, toPublicRecord } from "@/lib/agent/mcp";
 import { validateMcpServer } from "@/lib/agent/mcp-validation";
 import { ValidationError } from "@/lib/agent/tool-validation";
+import { readJson } from "@/lib/http/read-json";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,7 +19,9 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const input = validateMcpServer(await req.json());
+    const raw = await readJson(req);
+    if (raw instanceof Response) return raw;
+    const input = validateMcpServer(raw);
     const db = getDb();
     const [created] = await db
       .insert(mcpServersTable)

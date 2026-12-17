@@ -13,6 +13,13 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+export const automationEndpointsTable = pgTable("automation_endpoints", {
+  slug: text("slug").primaryKey(),
+  tokenDigest: text("token_digest").notNull(),
+  operations: text("operations").array().notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
 // One row per uploaded source document (the original file).
 export const documentsTable = pgTable("documents", {
   id: uuid("id").defaultRandom().primaryKey(),

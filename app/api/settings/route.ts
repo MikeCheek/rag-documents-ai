@@ -3,6 +3,7 @@ import { getSettings, updateSettings } from "@/lib/rag/settings";
 import { parseLocalLlm } from "@/lib/rag/local-llm";
 import { WHISPER_MODEL_IDS } from "@/lib/voice/whisper-models";
 import type { AppLimits, AppSettings, QueryOptimizationMode, RerankMode } from "@/types";
+import { readJson } from "@/lib/http/read-json";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,7 +36,8 @@ export async function GET() {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const body = await req.json();
+    const body = await readJson(req);
+    if (body instanceof Response) return body;
     const patch: Partial<AppSettings> = {};
 
     for (const key of NUMERIC_KEYS) {
