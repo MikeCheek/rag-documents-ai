@@ -8,6 +8,11 @@ export async function register() {
   // import from the edge build, where the worker's native modules
   // (@napi-rs/canvas, onnxruntime) can't be bundled.
   if (process.env.NEXT_RUNTIME === "nodejs") {
+    // Agent traces to Langfuse, when its keys are set (lib/tracing.ts).
+    if (process.env.NEXT_PHASE !== "phase-production-build") {
+      const { startTracing } = await import("./lib/tracing");
+      await startTracing();
+    }
     if (
       process.env.NEXT_PHASE !== "phase-production-build" &&
       process.env.DISABLE_BACKGROUND_WORKER !== "1" &&

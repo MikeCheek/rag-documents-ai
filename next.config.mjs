@@ -10,6 +10,11 @@ const nextConfig = {
       "postgres",
       "tesseract.js",
       "@napi-rs/canvas",
+      // Tracing (lib/tracing.ts): loaded by Node, not bundled.
+      "@opentelemetry/sdk-node",
+      "@langfuse/otel",
+      "@langfuse/vercel-ai-sdk",
+      "@langfuse/tracing",
     ],
   },
   webpack: (config, { isServer }) => {
