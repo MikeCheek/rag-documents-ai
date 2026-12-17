@@ -20,6 +20,7 @@ detail:
 | [Running and maintenance](09-running-and-maintenance.md) | Docker, backups, updates, phone access, troubleshooting |
 | [Today's extract, the Constellation and the Ledger](10-other-pages.md) | The daily passage, the 3D map, usage and timing |
 | [Benchmarks](11-benchmarks.md) | Measured retrieval quality and speed, and the hardware they were measured on |
+| [Architecture, languages and libraries](12-architecture.md) | How the app is built: languages, libraries, services, and where the code is |
 
 ## The pages
 

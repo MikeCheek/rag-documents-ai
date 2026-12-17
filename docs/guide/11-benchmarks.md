@@ -113,7 +113,9 @@ usage after the requests, so it includes desktop and other allocations.
 This compares text throughput. The Qwen3-VL run used text input only.
 Answer quality, citation accuracy, image performance and native tool-call
 reliability require separate tests. The Llama run used the previously stable
-24-layer configuration. Higher Llama offload had caused CUDA errors.
+24-layer configuration. An earlier Llama run hit a CUDA error at 30 GPU
+layers. Full offload was measured for Qwen3 and remains unmeasured for Llama
+3.1 on this laptop. The table compares working configurations.
 
 [Per-run measurements](../benchmarks/local-models.json) include load times.
 Model loading depends heavily on filesystem caching and other work on the
@@ -236,6 +238,154 @@ unnecessary lookups in ten direct tasks. Both were avoided in targeted
 policy 4 retests. Live web latency and policy 4 accuracy on new traffic
 remain to be measured. See the [design review](../design/agent-router.md#when-to-call-it-done).
 
+## Agent task suite
+
+`eval/agent-cases.json` holds 12 agent tasks run through an automation
+endpoint against the running app (`scripts/eval-agent-http.mjs`): direct
+answers, the calculator (including a broken expression), Shelf questions in
+English and Italian, a weather question, flight searches on lastminute.com
+in English and Italian and as a follow-up, and a Microchip compliance
+question. Cases that need an MCP server are skipped when it isn't enabled.
+
+A case can check:
+
+| Field | Checks |
+|---|---|
+| `source` | The first source: `docs`, `web`, `both` or `none` |
+| `tools`, `toolsAny`, `noTools`, `maxToolCalls` | Tools called (a short name matches any server's tool; `"mcp"` in `noTools` means any MCP tool) |
+| `toolArgs`, `toolArgsExclude` | Values on the last call of a tool, and filters nobody asked for |
+| `lastCallSucceeds` | The last call of a tool worked, so a failure was recovered |
+| `answerIncludes`, `answerIncludesAny`, `answerExcludes`, `answerLanguage` | The answer's words, and `"it"` for Italian |
+| `maxSeconds`, `thread`, `requiresMcp` | Time limit, follow-ups in one chat, a needed server |
+
+On December 17, 2026, with Qwen3 8B locally (12,800-token context):
+
+| Run | Passed | Failures |
+|---|---:|---|
+| Policy 8 | 8/12 | Weather answered with "no real-time access" and no search; Italian flights went to the web (translation timed out); English flights over the time limit; Microchip tried to pass its tool's name to the document search |
+| Policy 9, with the fixes | 9/12 | Calculator skipped for the broken expression; both flight follow-ups guessed airport codes (`CAT` for Catania) and didn't recover |
+
+The remaining failures vary between runs: the calculator case and the
+first follow-up passed in the first run.
+
+## Local versus hosted answer quality
+
+On December 14, 2026, a Docker sandbox compared the laptop's Qwen3 8B
+Q4_K_M at 12K context with OpenRouter's free NVIDIA Nemotron 3.5 Lightning.
+It gave both models seven fictional source-grounded questions, two direct
+formatting tasks, and three tool decisions. Two of those required a lookup
+in a mock tool and one required a direct answer. The sandbox used no Shelf
+documents, app database, or chat history. Both Gemma free endpoints tried
+before Nemotron returned HTTP 429.
+
+| Profile | Substantively correct | Strict pass | Correct tool decisions | Median response |
+|---|---:|---:|---:|---:|
+| Qwen3 8B, reasoning disabled | 10/12 | 10/12 | 3/3 | 0.85 s |
+| Nemotron 3.5 Lightning, OpenRouter | 11/12 | 7/12 | 3/3 | 0.50 s |
+| Qwen3 8B, reasoning enabled | 12/12 | 8/12 | 3/3 | 10.11 s |
+
+![Correct answers, strict passes and median response latency by model](../benchmarks/model-quality-latency.png)
+
+Substantive accuracy credits correct refusals even when the answer did
+not use the requested exact wording. Strict scoring also requires the
+expected citations, tool arguments, and formatting. The remote model's
+one substantive miss gave the total cost when asked for the difference.
+The fast local model missed a superseded policy and misapplied an age
+requirement. Reasoning corrected both, but the full reasoning run missed
+two citations and added text to two exact-format refusals. A separate
+prompt that asked the fast local model to verify dates and thresholds
+dropped from 10/12 to 8/12 strict passes on the same fixtures.
+
+The fast local profile was one question behind on substance and about
+0.35 seconds slower at the median. Always-on reasoning cost about ten
+seconds more than the hosted profile at the median. These are warm model
+requests with short fixtures and mock tools. The sample does not establish
+quality parity across a real library or predict full app latency.
+
+A ten-question holdout checked whether keyword-triggered reasoning helps
+on policy changes, eligibility thresholds, and exceptions. The rule was
+fixed before running the new cases. Selective mode enabled reasoning on
+three of the ten questions. P90 uses nearest rank within each profile.
+
+| Profile | Substantively correct | Strict pass | Median | P90 |
+|---|---:|---:|---:|---:|
+| Qwen3 8B, reasoning disabled | 10/10 | 9/10 | 1.42 s | 2.01 s |
+| Nemotron 3.5 Lightning, OpenRouter | 7/10 | 6/10 | 0.41 s | 0.96 s |
+| Qwen3 8B, selective reasoning | 10/10 | 9/10 | 1.53 s | 8.52 s |
+
+Both local profiles missed the same citation on the ferry exception case.
+The remote model misapplied that exception, miscounted undamaged baskets,
+and inferred a zero charge from a tariff that did not list one. Both models
+made both requested tool calls correctly. Fast local Qwen3 is the better
+default on this holdout. The keyword rule bought the same answer quality
+with longer waits on three cases, so the trial supports keeping reasoning
+available for escalation and Deep thinking.
+
+### Agent loop comparison
+
+A second sandbox ran both providers through the application's Agent loop
+with the router active. It used a disposable PostgreSQL database with
+one fictional guide, real local document retrieval, and replayed fictional
+web evidence. Each provider reached the expected first source and answered
+the substantive question on all four cases. The hosted document-only
+answer named the guide and omitted its numbered citation.
+
+| Route | Local Qwen3 8B | Hosted Nemotron |
+|---|---:|---:|
+| Documents | 8.14 s | 3.72 s |
+| Web | 12.25 s | 3.10 s |
+| Both sources | 20.02 s | 7.47 s |
+| Direct | 4.23 s | 0.76 s |
+| Median | 10.20 s | 3.41 s |
+
+The Agent loop took about three times longer locally in this trial. It
+used the application's usual model options, including the configured
+reasoning behavior, whereas the fast profile above explicitly disabled
+reasoning for the raw completions. The web cases exercised tool calling
+and synthesis with replayed evidence, so their times exclude live search.
+
+A paired local rerun isolated the cost of reasoning in the Agent loop.
+It compared the normal app behavior with a benchmark-only Local AI Lab
+profile that disabled reasoning in every round.
+
+| Route | Normal local | Fast local |
+|---|---:|---:|
+| Documents | 6.56 s | 1.53 s |
+| Web | 13.39 s | 4.66 s |
+| Both sources | 18.84 s | 3.65 s |
+| Direct | 3.58 s | 0.65 s |
+| Median | 9.97 s | 2.59 s |
+
+Both profiles reached the expected first source on all four cases. The
+first web round took about one second in both profiles on each web case.
+The final model round accounted for most of the gap. Both profiles gave
+the requested evidence values, with one difference on the direct case:
+the fast profile left the connector lowercase. The normal profile also
+invented a date assumption in the web-only answer. This four-case rerun
+supports evaluating fast local Agent answers on a fresh corpus, with
+citations and exact instruction following checked alongside latency.
+The normal app behavior remains the reference for the live pilot.
+
+On eight fresh Agent cases, the fast profile's median was 2.34 seconds
+against 12.34 seconds normally. Each gave seven substantively correct
+answers. The fast profile sorted a CSV list incorrectly. The normal
+profile gave the right list with extra prose and missed the answer to one
+mixed-source question after starting with web search alone. Both profiles
+first used at least one correct source on all eight cases and exactly
+matched the expected sources on six. The two exact misses both referred
+to a named field manual plus an external bulletin. These cases exposed a
+gap in explicit document-reference detection. They also show a trade-off
+in the fast profile's handling of exact instructions and citations.
+
+Policy 5 now recognizes the named manual in those cases. A targeted
+rerun of the two mixed questions and one document-only question cut one
+model round per answer in the normal profile, except for the south-dock
+case, which used its second round to synthesize both sources. That answer
+now found the missing 11-ship threshold and correctly declined the alert.
+The normal profile's median across these three retests was 13.54 seconds,
+compared with 32.31 seconds before the change. The same three cases are
+used to explain the fix and form a tuning result.
+
 ## Reproducing them
 
 - Local models: with Local AI Lab running and its four GGUF files installed,
@@ -245,6 +395,19 @@ remain to be measured. See the [design review](../design/agent-router.md#when-to
 - Charts: install Matplotlib and run `python scripts/plot-benchmarks.py`.
   This regenerates the PNGs from the current per-run data and the historical
   retrieval and offload measurements in the plotting script.
+- Local and hosted quality, in PowerShell with Docker and Local AI Lab running:
+
+  ```powershell
+  $env:BENCH_FREE_MODEL = 'nvidia/nemotron-3.5-lightning:free'
+  node --env-file=.env.local scripts/run-model-sandbox.mjs
+  ```
+
+  For a local-only reasoning comparison, set `BENCH_TARGET=local` and
+  `BENCH_LOCAL_THINKING=1` in the shell. Set `BENCH_SET=holdout` to use the
+  ten additional cases, and `BENCH_LOCAL_THINKING=selective` to replay the
+  keyword rule. The sandbox receives only the model
+  credentials it uses. It contains fixed fictional passages and never mounts
+  the app database or volumes.
 - Retrieval: `npm run eval:generate`, then `npm run eval` (add `--check`
   for the retrieval check, `--no-cohere` to skip Cohere).
 - Passage sizes and embedding models: `npm run eval:index`.
@@ -256,7 +419,13 @@ remain to be measured. See the [design review](../design/agent-router.md#when-to
   `npm run eval:routing`. Add `--threshold` to sweep cutoffs or
   `--agent` to compare actual model first steps without executing the
   model's tool requests. Use `--recorded` for cached `topSimilarity`
-  values and optional `baseline` route labels.
+  values and optional `baseline` route labels. Add `--catalog` to route
+  as if an MCP or custom-tool catalog had a tool that nearly matches every
+  question: a web search the question only implies is then left to the
+  agent. It shows the most that policy can cost.
+- Agent tasks: `node scripts/eval-agent-http.mjs eval/agent-cases.json`,
+  with `RR_ENDPOINT` (for example `http://127.0.0.1:3880/api/endpoints/<name>`)
+  and `RR_ENDPOINT_TOKEN` set. See [Agent task suite](#agent-task-suite).
 - Live rollout: use `AGENT_ROUTER=observe` to collect a baseline. To
   compare with routed traffic, label saved answers by assistant
   `messageId` and run `npm run eval:routing -- --observed`. The report

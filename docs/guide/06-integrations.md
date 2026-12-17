@@ -4,6 +4,41 @@ Under **Method → Integrations** you can give Agent mode tools of your own:
 HTTP APIs and MCP servers. Each becomes a tool the model can call, next to
 the built-in ones (see [Agent mode and deep modes](03-agent-and-deep-modes.md)).
 
+## Automation endpoints
+
+In **Integrations → Automation endpoints**, enter an endpoint name and
+select the method and path for each action it may call. Save the bearer
+token shown at creation. Use **Revoke** to remove access. This section
+requires `APP_PASSWORD` and an administrator sign-in.
+
+A script can send `Authorization: Bearer <token>` to
+`GET /api/endpoints/<name>` to discover its grants. For example, a grant
+for `POST /chat` accepts a regular chat request at
+`POST /api/endpoints/<name>/chat` and returns the usual NDJSON stream.
+`GET /chats/{id}` allows the script to fetch the saved answer and routing
+metadata. Uploads keep their multipart format and downloads keep their
+original response bodies. Endpoint management uses a browser session.
+For rollout monitoring, `GET /agent-routing` reports the number of Agent
+turns by policy. Add `?ids=12,34` for the first source, sources used across
+the turn, and response time for those saved answers.
+The [routing evaluator](../design/agent-router.md#when-to-call-it-done)
+can read these fields over HTTP and serve as a scripted acceptance check.
+A request whose body is missing or isn't valid JSON gets a 400 with a
+short error, never a 500.
+
+**Full access (development only).** Ticking **Full access** instead of
+choosing operations creates an endpoint that may call every operation,
+including ones added in later versions and the danger zone. The list shows
+it with a red "Full access · development only" badge, and
+`GET /api/endpoints/<name>` answers `"fullAccess": true` with every
+operation. Anyone with its token can read and change all chats and
+documents, change settings, and erase everything, so use it only for
+local development on an app that others can't reach (Docker publishes it
+on `127.0.0.1` only), and revoke it when you're done.
+
+Use HTTPS outside localhost and keep bearer tokens out of URLs and logs.
+[OWASP REST security guidance](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html)
+
 ## API connections
 
 A **connection** is a base URL plus how to authenticate, shared by any
@@ -60,6 +95,30 @@ as `<server>__<tool>`.
 - Connecting times out after 10 seconds, a tool call after 30 seconds, and
   results are cut to 8,000 characters.
 - You can switch individual tools of a server off.
+- **Tools that don't fit are listed, not lost.** Tool definitions are sent
+  with every request, and one server can be huge: lastminute.com's 23 tools
+  take about 16,000 tokens, more than a local model's whole window. When
+  your MCP and custom tools are small (under about 1,500 tokens together)
+  they're all sent, as before. When they're bigger:
+  - The agent gets a **tool catalog** on every turn: each tool's name and
+    one-line summary, grouped by server.
+  - Full definitions are sent only for tools that are **loaded**. Before
+    the first step, the app loads the tools the request clearly matches
+    ("add a checked bag to my booking" loads lastminute.com's bag tools).
+    The agent can load any other catalog tool itself with `load_tools`,
+    which costs one step.
+  - When a request matches loaded tools, the agent starts with them
+    instead of a web search the request only seemed to need ("flight
+    prices to Paris in May"). With no match, it chooses its first step
+    itself rather than being sent to the web.
+  - A request in another language is translated to English for matching
+    the tools (one short call to your model). The answer stays in your
+    language.
+  - Loaded tools together get at most a quarter of the model's window.
+    The best-matching tool is kept whole; the others are shortened or
+    left out first. A shortened description keeps the lines that explain
+    its parameters.
+    The activity panel shows what was loaded and why.
 
 ## Security
 

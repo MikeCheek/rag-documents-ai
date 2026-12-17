@@ -1,15 +1,17 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { config } from "dotenv";
-import { chooseRoute, ROUTER_POLICY_VERSION, routingText, SIMILARITY_THRESHOLD, sourceRoute, type Route, type RouteInput } from "@/lib/agent/route";
+import { applyToolIntent, chooseRoute, ROUTER_POLICY_VERSION, routingText, SIMILARITY_THRESHOLD, sourceRoute, type Route, type RouteInput } from "@/lib/agent/route";
 import { passageContextMode } from "@/lib/rag/passage-context";
 import type { HistoryMessage } from "@/lib/rag/chats";
 import type { AgentOptions, AgentStep } from "@/types";
+import type { RoutingObservation } from "@/lib/agent/observations";
+import { median, rightSource, routingGates, type RoutingLabel } from "./routing-gates";
 
 config({ path: ".env.local" });
 config();
 
 const labels = ["docs", "web", "both", "none"] as const;
-type Label = (typeof labels)[number];
+type Label = RoutingLabel;
 type Case = {
   question: string;
   label: Label;
@@ -54,10 +56,6 @@ function readCases(raw: unknown): Case[] {
   });
 }
 
-function right(label: Label, route: Route) {
-  return label === route || label === "both" && (route === "docs" || route === "web");
-}
-
 function report(title: string, cases: Case[], routes: Route[]) {
   console.log(`\n${title}`);
   const rows = [...labels.map(label => ({ label, cases: cases.map((c, i) => c.label === label ? i : -1).filter(i => i >= 0) })),
@@ -66,47 +64,57 @@ function report(title: string, cases: Case[], routes: Route[]) {
     label,
     count: indices.length,
     exact: indices.filter(i => cases[i].label === routes[i]).length,
-    right: indices.filter(i => right(cases[i].label, routes[i])).length,
-    wrong: indices.filter(i => routes[i] !== "unsure" && !right(cases[i].label, routes[i])).length,
+    right: indices.filter(i => rightSource(cases[i].label, routes[i])).length,
+    wrong: indices.filter(i => routes[i] !== "unsure" && !rightSource(cases[i].label, routes[i])).length,
     unsure: indices.filter(i => routes[i] === "unsure").length,
   })));
 }
 
-function median(values: number[]) {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  return (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2;
-}
-
-async function reportObserved(cases: Case[]) {
-  const { db, chatMessagesTable } = await openDatabase();
-  const { inArray } = await import("drizzle-orm");
+async function reportObserved(cases: Case[], overHttp: boolean, requireGates: boolean) {
   const ids = cases.map(c => c.messageId);
   if (!ids.every(id => id !== undefined) || new Set(ids).size !== ids.length) {
     throw new Error("--observed requires a distinct assistant messageId on each labeled case.");
   }
-  const rows = await db.select({
-    id: chatMessagesTable.id, role: chatMessagesTable.role, durationMs: chatMessagesTable.durationMs,
-    createdAt: chatMessagesTable.createdAt, options: chatMessagesTable.agentOptions, steps: chatMessagesTable.agentSteps,
-  }).from(chatMessagesTable).where(inArray(chatMessagesTable.id, ids));
+  const { MAX_ROUTING_OBSERVATIONS, readRoutingObservations } = await import("@/lib/agent/observations");
+  let policyVersion = ROUTER_POLICY_VERSION;
+  const rows: RoutingObservation[] = [];
+  if (overHttp) {
+    const token = process.env.RR_ENDPOINT_TOKEN;
+    const url = new URL(process.env.RR_ENDPOINT ?? "");
+    if (!token || !/^\/api\/endpoints\/[a-z0-9-]+\/?$/.test(url.pathname) || url.search || url.hash ||
+        url.username || url.password || (url.protocol !== "https:" && !(url.protocol === "http:" &&
+          ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))) {
+      throw new Error("Set RR_ENDPOINT and RR_ENDPOINT_TOKEN to a local or HTTPS automation endpoint.");
+    }
+    url.pathname = `${url.pathname.replace(/\/$/, "")}/agent-routing`;
+    for (let offset = 0; offset < ids.length; offset += MAX_ROUTING_OBSERVATIONS) {
+      url.searchParams.set("ids", ids.slice(offset, offset + MAX_ROUTING_OBSERVATIONS).join(","));
+      const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` },
+        redirect: "error", signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw new Error(`Routing endpoint returned HTTP ${response.status}. Grant GET /agent-routing to the endpoint.`);
+      const page = await response.json() as { policyVersion: number; observations: RoutingObservation[] };
+      if (offset > 0 && policyVersion !== page.policyVersion) throw new Error("The running router changed during the report. Try again.");
+      policyVersion = page.policyVersion;
+      rows.push(...page.observations);
+    }
+  } else {
+    await openDatabase();
+    rows.push(...await readRoutingObservations(ids));
+  }
   const byId = new Map(rows.map(row => [row.id, row]));
   const observations = cases.map(c => {
     const row = byId.get(c.messageId!);
-    const route = (row?.options as AgentOptions | null)?.route;
-    if (row?.role !== "assistant" || !route?.firstSource || !route.mode || row.durationMs == null || !Array.isArray(row.steps)) {
-      throw new Error(`Assistant message ${c.messageId} lacks recorded routing, duration, or tool steps.`);
-    }
-    const turnSource = sourceRoute((row.steps as AgentStep[]).flatMap(step => step.type === "tool_call" ? [step.name] : []));
-    return { c, route: { ...route, firstSource: route.firstSource }, turnSource, durationMs: row.durationMs, createdAt: row.createdAt };
+    if (!row) throw new Error(`Assistant message ${c.messageId} lacks recorded routing, duration, or tool steps.`);
+    return { ...row, c, createdAt: new Date(row.createdAt) };
   });
   const baseline = observations.filter(o => o.route.mode === "observe");
   const active = observations.filter(o => o.route.mode === "on");
-  const routed = active.filter(o => o.route.policyVersion === ROUTER_POLICY_VERSION);
+  const routed = active.filter(o => o.route.policyVersion === policyVersion);
   if (active.length !== routed.length) {
     console.log(`Excluded ${active.length - routed.length} active turns from earlier routing policies.`);
   }
   report("Observed baseline", baseline.map(o => o.c), baseline.map(o => o.route.firstSource));
-  report(`Observed router (policy ${ROUTER_POLICY_VERSION})`, routed.map(o => o.c), routed.map(o => o.route.firstSource));
+  report(`Observed router (policy ${policyVersion})`, routed.map(o => o.c), routed.map(o => o.route.firstSource));
   for (const [name, cohort] of [["observe", baseline], ["on", routed]] as const) {
     const medianMs = median(cohort.filter(o => o.route.finished).map(o => o.durationMs));
     if (medianMs !== null) console.log(`Median time to a finished answer, ${name}: ${(medianMs / 1000).toFixed(2)}s`);
@@ -115,24 +123,14 @@ async function reportObserved(cases: Case[]) {
     ? (Math.max(...baseline.map(o => +o.createdAt)) - Math.min(...baseline.map(o => +o.createdAt))) / 86_400_000
     : 0;
   console.log(`Observation sample: ${baseline.length} labeled turns over ${days.toFixed(1)} days.`);
-  const baselineMedian = median(baseline.filter(o => o.route.finished).map(o => o.durationMs));
-  const routedMedian = median(routed.filter(o => o.route.finished).map(o => o.durationMs));
-  const withoutLookup = routed.filter(o => o.c.label === "none");
-  const documentQuestions = routed.filter(o => o.c.label === "docs");
-  const score = (hits: number, total: number, passes: (rate: number) => boolean) =>
-    total ? `${passes(hits / total) ? "pass" : "fail"} (${hits}/${total})` : "pending";
-  console.table({
-    "At least 30 labeled observation turns": baseline.length >= 30 ? "pass" : "pending",
-    "At least 90% reach a right source first": score(
-      routed.filter(o => right(o.c.label, o.route.firstSource)).length, routed.length, rate => rate >= 0.9),
-    "At most 5% needless lookups": score(
-      withoutLookup.filter(o => o.turnSource !== "none").length, withoutLookup.length, rate => rate <= 0.05),
-    "Fewer than 10% missed document lookups": score(
-      documentQuestions.filter(o => o.turnSource !== "docs" && o.turnSource !== "both").length,
-      documentQuestions.length, rate => rate < 0.1),
-    "Median finished-answer time does not increase": baselineMedian === null || routedMedian === null
-      ? "pending" : routedMedian <= baselineMedian ? "pass" : "fail",
-  });
+  const reviewed = (turns: typeof baseline) => turns.map(turn => ({
+    ...turn.route, label: turn.c.label, turnSource: turn.turnSource, durationMs: turn.durationMs,
+  }));
+  const gates = routingGates(reviewed(baseline), reviewed(routed));
+  console.table(gates);
+  if (requireGates && Object.values(gates).some(status => !status.startsWith("pass"))) {
+    process.exitCode = 1;
+  }
 }
 
 type PairedRun = {
@@ -185,7 +183,8 @@ async function runPaired(cases: Case[], args: string[]) {
     const history = prior.reverse().flatMap<HistoryMessage>(row => {
       if (row.role !== "user" && row.role !== "assistant") return [];
       return [{ role: row.role, content: withAttachment(row.content, row.attachment),
-        question: row.content, scoped: Array.isArray(row.documentScope) && row.documentScope.length > 0 }];
+        question: row.content, scoped: Array.isArray(row.documentScope) && row.documentScope.length > 0,
+        hasDocumentEvidence: row.role === "assistant" && Array.isArray(row.sources) && row.sources.length > 0 }];
     });
     while (history.length && conversationTokens(null, history, question) > limits.budgetTokens) history.shift();
     const options = answer.agentOptions as AgentOptions | null;
@@ -246,7 +245,7 @@ async function main() {
     return;
   }
   if (args.includes("--observed")) {
-    await reportObserved(cases);
+    await reportObserved(cases, args.includes("--http"), args.includes("--require-gates"));
     return;
   }
   const usesDatabase = !recorded || agent;
@@ -280,8 +279,14 @@ async function main() {
     });
   }
 
-  const routes = inputs.map(input => chooseRoute(input).route);
-  report("Router only", cases, routes);
+  // --catalog: as if a catalog tool nearly matched every question (the worst
+  // case), so a web search the question only implies is left to the agent.
+  const catalog = args.includes("--catalog");
+  const routes = inputs.map(input => {
+    const decision = chooseRoute(input);
+    return (catalog ? applyToolIntent(decision, [], true) : decision).route;
+  });
+  report(catalog ? "Router only, with a tool catalog" : "Router only", cases, routes);
   if (cases.every(c => c.baseline !== undefined)) {
     const baseline = cases.map(c => c.baseline!);
     const replay = routes.map((route, i) => route === "unsure" ? baseline[i] : route);

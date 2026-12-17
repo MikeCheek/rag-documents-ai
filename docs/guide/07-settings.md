@@ -74,8 +74,9 @@ Today's extract with the review cards due, from a chosen hour. See
 
 ## Integrations
 
-API connections, OpenAPI import, custom tools and MCP servers. See
-[Integrations](06-integrations.md).
+API connections, OpenAPI import, custom tools, MCP servers, and automation
+endpoints (bearer tokens for scripts, with a development-only full-access
+option). See [Integrations](06-integrations.md).
 
 ## Memory
 

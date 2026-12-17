@@ -109,7 +109,7 @@ which one is on.
 
 - **Deep thinking** reasons before answering and checks the answer against
   its sources. With a model that reasons (Qwen3, DeepSeek R1, gpt-oss…) the
-  reasoning streams live in the **Thinking** panel. With one that doesn't,
+  reasoning streams live in the agent's activity panels. With one that doesn't,
   it writes a draft, then reviews it in one extra call and fixes what the
   sources don't support. The answer is marked "reasoned" or "draft
   reviewed", and the menu says which one your model will do.
@@ -144,10 +144,21 @@ message, so one chat can mix both.
 
 Before its first step, the agent gets a **Shelf check**: a quick local
 search of your documents with their one-line summaries, so it knows
-whether to look there, on the web, or both. It costs no extra call.
+whether to look there, on the web, or both. It costs no extra call. Its
+instructions also give today's date in your time zone and the names of
+your documents.
 
-The model's tool calls show live in a **Thinking** panel and are saved with
-the answer. A per-turn limit on tool calls (default 6) keeps costs bounded.
+When your HTTP and MCP tools are too large to send on every round (one
+travel MCP server alone is 16,000 tokens), the agent gets a **tool
+catalog** instead: every tool's name and one-line summary. The tools your
+request matches are loaded before the first step, and the agent can load
+others with `load_tools`. A request in another language is translated to
+English for that match only; the answer stays in your language. See
+[Agent mode](docs/guide/03-agent-and-deep-modes.md#what-the-agent-knows-on-every-turn).
+
+The agent's answer shows its own words between rounds of tool calls,
+each round a collapsible panel with a live status ("Pondering… · Searching
+the web"), and all of it is saved with the answer. A per-turn limit on tool calls (default 6) keeps costs bounded.
 Pick a model that supports tool calling: Settings marks them, and a banner
 warns you when the current model doesn't.
 
@@ -182,7 +193,10 @@ Under **Method → Integrations**:
   placeholders, and parameters. A **Test** button runs one exactly as the
   agent would.
 - **MCP servers** over Streamable HTTP or SSE. You can switch individual
-  tools off.
+  tools off. Large servers are offered through a tool catalog, so they
+  never fill the model's context window.
+- **Automation endpoints**: a bearer token for scripts, limited to the app
+  actions you choose, or full access for local development only.
 
 ![Method → Integrations with a custom weather tool and an MCP server](docs/screenshots/integrations.png)
 
@@ -299,6 +313,7 @@ The README is the overview. Each part of the app has its own guide in
 | [Running and maintenance](docs/guide/09-running-and-maintenance.md) | Docker, backups, updates, phone access, troubleshooting |
 | [Today's extract, the Constellation and the Ledger](docs/guide/10-other-pages.md) | The daily passage, the 3D map, usage and timing |
 | [Benchmarks](docs/guide/11-benchmarks.md) | Local model speed, retrieval quality, and the hardware and settings used |
+| [Architecture, languages and libraries](docs/guide/12-architecture.md) | The languages, every library and what it's for, the services, and where each part's code lives |
 
 **The guides are on your Shelf too.** When the app starts, it adds this
 README and every guide as documents named "Reading Room guide: …", so you
@@ -529,6 +544,7 @@ sequenceDiagram
     participant T as Tools
     U->>A: Question
     A->>A: Shelf check: local search + document summaries
+    A->>A: Tool catalog: load the tools the request matches
     loop Until the model answers or hits the tool limit
         A->>M: Conversation + available tools
         M->>A: Tool calls
@@ -632,5 +648,8 @@ only, at `127.0.0.1:5433`, so prefix any of these (or `npm run dev`) with
   The local Docker deployment runs separately.
 - **Next improvements** are in the [technical review](docs/design/next-improvements.md).
 
-**Built with** Next.js 14, Postgres + pgvector (Drizzle), transformers.js,
-tesseract.js, the Vercel AI SDK, OpenRouter, Mermaid, KaTeX and three.js.
+**Built with** TypeScript, Next.js 14, Postgres + pgvector (Drizzle),
+transformers.js, tesseract.js, the Vercel AI SDK, OpenRouter, Mermaid,
+KaTeX and three.js, plus a Python sandbox. Every library, what it's for,
+and the code layout are in
+[Architecture, languages and libraries](docs/guide/12-architecture.md).
