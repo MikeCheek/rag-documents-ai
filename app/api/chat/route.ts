@@ -6,6 +6,7 @@ import { eq, inArray } from "drizzle-orm";
 import { getDb, chatsTable, chatMessagesTable, documentsTable } from "@/db";
 import { getLlmClient } from "@/lib/rag/clients";
 import { getActiveTraceId, propagateAttributes, startActiveObservation } from "@langfuse/tracing";
+import { ROOT_CONTEXT, context as otelContext } from "@opentelemetry/api";
 import { traceUrl, tracingConfigured } from "@/lib/tracing";
 import { runRetrievalPipeline } from "@/lib/rag/pipeline";
 import { runAgentLoop } from "@/lib/agent/loop";
@@ -264,12 +265,15 @@ export async function POST(req: NextRequest) {
         // The turn runs inside one span, so its trace id is known for the
         // "Trace" link on the answer.
         let turnTraceUrl: string | null = null;
+        // Started from the root context: Next.js wraps the request in a span
+        // of its own that isn't exported, and a trace whose root is missing
+        // shows as "not found" in Langfuse.
         const traced = <T,>(name: string, run: () => Promise<T>): Promise<T> =>
           tracingConfigured()
-            ? startActiveObservation(name, async () => {
+            ? otelContext.with(ROOT_CONTEXT, () => startActiveObservation(name, async () => {
               turnTraceUrl = traceUrl(getActiveTraceId() ?? "");
               return run();
-            })
+            }))
             : run();
         const traceAttributes = {
           traceName: deepResearch ? "agent: deep research" : deepThinking ? "agent: deep thinking" : "agent",

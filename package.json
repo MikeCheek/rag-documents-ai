@@ -31,6 +31,7 @@
     "@langfuse/vercel-ai-sdk": "^6.2.0",
     "@napi-rs/canvas": "^1.0.10",
     "@openrouter/ai-sdk-provider": "^3.0.0",
+    "@opentelemetry/api": "^1.9.1",
     "@opentelemetry/sdk-node": "^0.223.3",
     "@react-three/drei": "^9.114.3",
     "@react-three/fiber": "^8.18.0",
