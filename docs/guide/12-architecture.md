@@ -180,6 +180,13 @@ one context cache. The worker runs in the same process as the app
 the server answers before each request, so a stopped server fails in
 seconds.
 
+**Energy** (`lib/energy/`): the local model queue reports how long each
+request kept the server busy, the usage log reports cloud tokens, and a
+sampler records the app's CPU time every minute, each tagged with what the
+app was doing (an `AsyncLocalStorage` set by the chat route and the
+background worker). The Ledger's report turns them into energy and CO₂
+with the editable assumptions (`/api/energy`).
+
 ## Tests and checks
 
 - `npm test` runs the unit tests. Set `TEST_DATABASE_URL` to also run the

@@ -20,6 +20,9 @@ export async function register() {
     ) {
       const { startWorker } = await import("./lib/jobs/worker");
       startWorker();
+      // The app's own CPU time, for the energy profile (lib/energy).
+      const { startCpuSampler } = await import("./lib/energy/cpu-sampler");
+      startCpuSampler();
     }
   }
 }

@@ -9,6 +9,7 @@
 // unattended background work, and the cloud's free daily allowance is kept
 // for questions.
 
+import { withActivity } from "@/lib/energy/context";
 import { createHash } from "node:crypto";
 import { and, asc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { getDb, documentFilesTable, documentImagesTable, documentsTable, jobsTable } from "@/db";
@@ -344,7 +345,7 @@ export function startImageLoop(): void {
       }, 5_000);
       let worked = false;
       try {
-        worked = await runImageStep(controller.signal);
+        worked = await withActivity("images", () => runImageStep(controller.signal));
       } catch (err: any) {
         console.error("Document images: step failed:", err?.message ?? err);
       } finally {

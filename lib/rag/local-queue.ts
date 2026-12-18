@@ -252,6 +252,13 @@ async function checkHealth(base: typeof fetch, input: RequestInfo | URL, signal:
 
 export type LocalQueueOptions = {
   retryDelayMs?: number;
+  /**
+   * Called once per request with how long it held the server (from being
+   * sent until its reply was read to the end), for the energy profile.
+   * `context` is what captureContext returned when the request was made.
+   */
+  onBusy?: (ms: number, context: unknown) => void;
+  captureContext?: () => unknown;
   /** Check the server is answering before each request (cached briefly). Off unless asked for. */
   healthCheck?: boolean;
   healthTimeoutMs?: number;
@@ -265,7 +272,23 @@ export function serializedLocalFetch(base: typeof fetch, options: LocalQueueOpti
   const retryDelay = options.retryDelayMs ?? RETRY_DELAY_MS;
   return async (input, init) => {
     const signal = init?.signal;
-    const release = await acquire(signal);
+    const context = options.captureContext?.();
+    const releaseLock = await acquire(signal);
+    // Busy time starts after the health check: only model work counts.
+    let sentAt = 0;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      releaseLock();
+      if (sentAt && options.onBusy) {
+        try {
+          options.onBusy(Date.now() - sentAt, context);
+        } catch (err) {
+          console.error("Local model: busy-time callback failed:", err);
+        }
+      }
+    };
     // Only a request body that can be sent again (the SDKs send JSON strings).
     const canRetry = init?.body == null || typeof init.body === "string";
     try {
@@ -277,6 +300,7 @@ export function serializedLocalFetch(base: typeof fetch, options: LocalQueueOpti
           return down;
         }
       }
+      sentAt = Date.now();
       for (let attempt = 0; ; attempt++) {
         const last = attempt > 0 || !canRetry;
         const res = await base(input, init);

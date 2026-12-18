@@ -81,8 +81,46 @@ The Ledger shows what's stored and what's being used:
 - **Passage usage**: how often each passage has been cited, so you can see
   which parts of your documents get used.
 - **Tool usage**: how often the agent calls each tool.
+- **Energy and CO₂**: the electricity the app and its models use, and
+  the CO₂ it stands for (details below).
 - **Timing**: how long each step of answering takes (searching, reranking,
   writing, tool calls), with a 14-day trend.
+
+### Energy and CO₂
+
+A profile of the electricity Reading Room uses, over 7 days, 30 days,
+90 days or a year, as energy or as CO₂ equivalent:
+
+- **Tiles**: the total, its CO₂, the energy per agent answer (and per chat
+  answer), and how much of it was used on this computer rather than by
+  cloud models.
+- **Electricity per day**, stacked by source: the local model, cloud
+  models and the app itself. Hover (or use the arrow keys) for a day's
+  figures; click a source in the legend to hide it; **Table** shows the
+  same numbers as a table.
+- **By activity**: agent answers, chat answers, document processing, image
+  descriptions, the daily extract, follow-up questions. Hover for the
+  split by source.
+- **When**: a heatmap of the week by hour, in your time zone.
+
+**How it's measured.** A container can't read the computer's power meters,
+so the app measures what it can and turns it into energy with
+**Assumptions** you can edit:
+
+| Source | Measured | Turned into energy with |
+|---|---|---|
+| Local model | How long the model server is busy with each request (the request queue times it) | Its extra power draw, 65 W by default |
+| App | The app's own CPU time, sampled every minute: embeddings, search, the server | The CPU's power at full load (65 W), shared over its cores |
+| Cloud models | Tokens processed (prompt and reply); 1,000 when a call doesn't report them | 0.1 Wh per 1,000 tokens |
+
+CO₂ is the energy times your grid's carbon intensity, 250 g CO₂e per kWh
+by default (about Italy's average). Changing any assumption recalculates
+the whole history. The figures are estimates: power drawn while idle isn't
+counted, nor Local AI Lab's separate image model, and the cloud figure is
+an average from published estimates for hosted models (Google reported
+0.24 Wh for a median Gemini text prompt in 2025). For real numbers, measure
+the computer with a wall power meter while the model answers and enter
+that wattage. `ENERGY_PROFILE=0` in `.env.local` turns the measuring off.
 
 **Clear usage history** in **Method → Danger zone** resets the counts and
 timings.

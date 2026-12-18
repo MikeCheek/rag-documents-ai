@@ -84,6 +84,22 @@ export async function PATCH(req: NextRequest) {
       patch.openrouterModel = model;
     }
 
+    // The chat's model switch: back to the saved local model, or OpenRouter.
+    if (typeof body?.useLocalLlm === "boolean") {
+      if (body.useLocalLlm) {
+        const saved = (await getSettings()).localLlmSaved;
+        if (!saved) {
+          return NextResponse.json(
+            { error: "No local model is set up yet. Add one in Settings → Method → General." },
+            { status: 400 }
+          );
+        }
+        patch.localLlm = saved;
+      } else {
+        patch.localLlm = null;
+      }
+    }
+
     if (body?.localLlm !== undefined) {
       try {
         patch.localLlm = body.localLlm === null ? null : parseLocalLlm(body.localLlm);

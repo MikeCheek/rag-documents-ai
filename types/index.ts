@@ -194,6 +194,8 @@ export type AppSettings = AppLimits & {
   rerankMethod: RerankMode;
   openrouterModel: string;
   localLlm: { baseUrl: string; model: string } | null;
+  /** The last local model set up, kept while OpenRouter is in use (the chat's model switch). */
+  localLlmSaved?: { baseUrl: string; model: string } | null;
   searxngBaseUrl: string | null;
   whisperModel: string;
   /** Suggest follow-up questions under answers: one short extra call each. */
@@ -475,4 +477,30 @@ export type ContextUsage = {
   summarized: boolean;
   /** Real prompt size of the last answer's request, from OpenRouter. */
   lastPromptTokens: number | null;
+};
+
+/** The energy profile in the Ledger (lib/energy/report.ts). Energy in watt-hours. */
+export type EnergyReport = {
+  days: number;
+  timeZone: string;
+  assumptions: {
+    localModelWatts: number;
+    cpuWatts: number;
+    cloudWhPer1kTokens: number;
+    gridGramsPerKwh: number;
+  };
+  /** The first measurement ever recorded, ISO; null before any. */
+  measuringSince: string | null;
+  totalWh: number;
+  bySource: { local_model: number; cloud_model: number; app: number };
+  /** One entry per day of the range, in the user's time zone, oldest first. */
+  daily: { day: string; local_model: number; cloud_model: number; app: number }[];
+  /** Largest first. */
+  activities: { activity: string; wh: number; bySource: Record<string, number> }[];
+  /** [weekday 0 = Monday][hour 0-23]. */
+  heatmap: number[][];
+  perAnswer: {
+    agent: { answers: number; wh: number | null };
+    chat: { answers: number; wh: number | null };
+  };
 };

@@ -8,6 +8,7 @@ import { ArrowDown, ArrowUp, BookOpen, Square } from "lucide-react";
 import { DocumentScopePicker } from "./DocumentScopePicker";
 import { ContextGauge } from "./ContextGauge";
 import { ComposerOptionsButton, DeepModeChip } from "./ComposerOptions";
+import { ModelSwitch } from "./ModelSwitch";
 import type {
   ContextUsage,
   AgentStep,
@@ -783,6 +784,7 @@ export function ChatView({
                 }}
                 onError={setImageError}
               />
+              <ModelSwitch disabled={isBusy} />
               <div className="flex-1" />
               <VoiceInputButton value={input} onChange={setInput} disabled={isBusy} />
               {isBusy ? (

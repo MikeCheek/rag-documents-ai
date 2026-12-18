@@ -6,6 +6,8 @@ import { extractReasoningMiddleware, wrapLanguageModel } from "ai";
 import type { AppSettings } from "@/types";
 import { withReasoningContentAsReasoning } from "./think";
 import { serializedLocalFetch } from "./local-queue";
+import { currentActivity, type EnergyActivity } from "@/lib/energy/context";
+import { recordEnergy } from "@/lib/energy/record";
 
 type LlmSettings = Pick<AppSettings, "localLlm" | "openrouterModel">;
 
@@ -13,7 +15,12 @@ type LlmSettings = Pick<AppSettings, "localLlm" | "openrouterModel">;
 // (lib/rag/local-queue.ts): parallel requests share the server's KV cache
 // and can push each other out of it. It also checks that the server answers
 // before sending, so a stopped or stuck server fails in seconds.
-const localFetch: typeof fetch = serializedLocalFetch((input, init) => fetch(input, { ...init, redirect: "error" }), { healthCheck: true });
+const localFetch: typeof fetch = serializedLocalFetch((input, init) => fetch(input, { ...init, redirect: "error" }), {
+  healthCheck: true,
+  // The energy profile: how long the server was busy, and for what.
+  captureContext: () => currentActivity(),
+  onBusy: (ms, activity) => void recordEnergy({ source: "local_model", durationMs: ms }, activity as EnergyActivity | undefined),
+});
 
 export function getLlmClient(settings: LlmSettings) {
   return settings.localLlm ? getLocalLlmClient(settings.localLlm) : getOpenRouter();

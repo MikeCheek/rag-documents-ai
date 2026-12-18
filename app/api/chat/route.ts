@@ -42,6 +42,7 @@ import type { Source } from "@/types";
 import { readJson } from "@/lib/http/read-json";
 import { validTimeZone } from "@/lib/agent/today";
 import { parseApprovalAnswer, recordApproval } from "@/lib/agent/approvals";
+import { withActivity } from "@/lib/energy/context";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -66,7 +67,8 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  (async () => {
+  // Tagged for the energy profile: everything this turn runs counts as it.
+  withActivity(body?.mode === "agent" ? "agent" : "chat", async () => {
     let chatId: string | undefined;
     // Tracked outside the try so a failure partway through a turn can still
     // be saved: without this, a failed turn left a question with no reply
@@ -556,7 +558,7 @@ export async function POST(req: NextRequest) {
     } finally {
       close();
     }
-  })();
+  });
 
   return new Response(stream, {
     headers: {

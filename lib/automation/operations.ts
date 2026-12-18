@@ -106,6 +106,10 @@ const routes: Route[] = [
   { path: "/embedding-space", handlers: {
     POST: (req) => import("@/app/api/embedding-space/route").then(route => route.POST(req)),
   } },
+  { path: "/energy", handlers: {
+    GET: (req) => import("@/app/api/energy/route").then(route => route.GET(req)),
+    PATCH: (req) => import("@/app/api/energy/route").then(route => route.PATCH(req)),
+  } },
   { path: "/export", handlers: {
     GET: (req) => import("@/app/api/export/route").then(route => route.GET(req)),
   } },

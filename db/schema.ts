@@ -1,6 +1,7 @@
 import {
   date,
   customType,
+  doublePrecision,
   index,
   pgTable,
   serial,
@@ -161,6 +162,18 @@ export const chunksTable = pgTable(
 
 // One row per call made to an external (or local) AI service, so the
 // dashboard can show usage against each provider's free-tier limits.
+// Energy profiling (lib/energy): one row per measured piece of work.
+export const energySamplesTable = pgTable("energy_samples", {
+  id: serial("id").primaryKey(),
+  source: text("source").notNull(), // "local_model" | "cloud_model" | "app"
+  activity: text("activity").notNull(), // "agent" | "chat" | "documents" | … (lib/energy/context.ts)
+  durationMs: integer("duration_ms"), // local model: how long the server was busy
+  cpuMs: integer("cpu_ms"), // app: CPU time used
+  tokens: integer("tokens"), // cloud model: tokens processed
+  energyWh: doublePrecision("energy_wh").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export const apiCallsTable = pgTable("api_calls", {
   id: serial("id").primaryKey(),
   provider: text("provider").notNull(), // "openrouter" | "cohere" | "local"
@@ -332,6 +345,11 @@ export const settingsTable = pgTable("settings", {
   agentMaxSteps: integer("agent_max_steps").notNull().default(6),
   openrouterModel: text("openrouter_model").notNull().default("openrouter/free"),
   localLlm: jsonb("local_llm").$type<{ baseUrl: string; model: string }>(),
+  // The last local model set up, kept while OpenRouter is in use, so the
+  // switch in the chat can go back to it (localLlm null = OpenRouter).
+  localLlmSaved: jsonb("local_llm_saved").$type<{ baseUrl: string; model: string }>(),
+  // Power assumptions for the energy profile (lib/energy/assumptions.ts).
+  energy: jsonb("energy").$type<Partial<import("@/lib/energy/assumptions").EnergyAssumptions>>(),
   searxngBaseUrl: text("searxng_base_url"), // null = web search not configured/offered
   // Which Whisper variant the mic button loads for local speech-to-text —
   // a server-side setting like openrouterModel, not a browser preference,
