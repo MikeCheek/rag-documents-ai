@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  changesState,
+  cleanDescription,
   connectMcpServer,
   fitMcpTools,
   listServerTools,
@@ -37,8 +39,8 @@ describe("MCP client against a real Streamable HTTP server", () => {
       config({ url: server.url, headers: { Authorization: "Bearer s3cret" }, disabledTools: ["fail"] })
     );
     expect(tools).toEqual([
-      { name: "add", description: "Adds two numbers", enabled: true },
-      { name: "fail", description: "Always fails", enabled: false },
+      { name: "add", description: "Adds two numbers", enabled: true, changesState: false },
+      { name: "fail", description: "Always fails", enabled: false, changesState: false },
     ]);
   });
 
@@ -144,5 +146,47 @@ describe("fitMcpTools", () => {
     expect(fitted.tools.map((t) => t.name)).toEqual(["a"]);
     expect(fitted.dropped).toEqual(["search_flights"]);
     expect(fitMcpTools([flights], 0)).toMatchObject({ tools: [], dropped: ["search_flights"] });
+  });
+});
+
+describe("tools that change something", () => {
+  it("follows the server's annotations", () => {
+    expect(changesState({ name: "search_flights", annotations: { readOnlyHint: true } })).toBe(false);
+    expect(changesState({ name: "create_cart", annotations: { readOnlyHint: false } })).toBe(true);
+    expect(changesState({ name: "get_report", annotations: { destructiveHint: true } })).toBe(true);
+    // Annotations win over the name.
+    expect(changesState({ name: "send_preview", annotations: { readOnlyHint: true } })).toBe(false);
+  });
+
+  it("reads the verb in the name when there are no annotations", () => {
+    expect(changesState({ name: "create_issue" })).toBe(true);
+    expect(changesState({ name: "sendMessage" })).toBe(true);
+    expect(changesState({ name: "add-luggage" })).toBe(true);
+    expect(changesState({ name: "search_issues" })).toBe(false);
+    expect(changesState({ name: "get_cart" })).toBe(false);
+    expect(changesState({ name: "resolve_geography" })).toBe(false);
+    // A verb alone: a calculator's "add".
+    expect(changesState({ name: "add" })).toBe(false);
+  });
+
+  it("gives way first when tools must be left out, except the best match", () => {
+    const big = (name: string, changes = false) => ({
+      name, changesState: changes, description: "x".repeat(700), inputSchema: { type: "object", properties: {} },
+    });
+    const tools = [big("add_luggage", true), big("create_cart", true), big("search_flights"), big("resolve_geography")];
+    const { tools: kept, dropped } = fitMcpTools(tools, 650);
+    expect(kept.map((t) => t.name)).toEqual(["add_luggage", "search_flights", "resolve_geography"]);
+    expect(dropped).toEqual(["create_cart"]);
+  });
+});
+
+describe("cleanDescription", () => {
+  it("drops rule lines and box-drawing around headings", () => {
+    const raw = "Search flights.\n═══════════════\n═══ FILTERS ═══\n- departure: IATA code\n\n\n\n───────\nsort: price";
+    expect(cleanDescription(raw)).toBe("Search flights.\nFILTERS\n- departure: IATA code\n\nsort: price");
+  });
+
+  it("leaves ordinary text alone", () => {
+    expect(cleanDescription("Get a hotel - with rooms.\n- id: the hotel")).toBe("Get a hotel - with rooms.\n- id: the hotel");
   });
 });

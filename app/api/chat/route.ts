@@ -5,7 +5,8 @@ import { NextRequest } from "next/server";
 import { eq, inArray } from "drizzle-orm";
 import { getDb, chatsTable, chatMessagesTable, documentsTable } from "@/db";
 import { getLlmClient } from "@/lib/rag/clients";
-import { propagateAttributes } from "@langfuse/tracing";
+import { getActiveTraceId, propagateAttributes, startActiveObservation } from "@langfuse/tracing";
+import { traceUrl, tracingConfigured } from "@/lib/tracing";
 import { runRetrievalPipeline } from "@/lib/rag/pipeline";
 import { runAgentLoop } from "@/lib/agent/loop";
 import { getSettings } from "@/lib/rag/settings";
@@ -40,6 +41,7 @@ import { checkCitations, type CitationCheck } from "@/lib/rag/citation-check";
 import type { Source } from "@/types";
 import { readJson } from "@/lib/http/read-json";
 import { validTimeZone } from "@/lib/agent/today";
+import { parseApprovalAnswer, recordApproval } from "@/lib/agent/approvals";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -209,6 +211,20 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      // An answer to an approval card on the latest reply (Agent mode):
+      // recorded before the new turn, and an approved call is made first.
+      const approvalAnswer = mode === "agent" && chatId ? parseApprovalAnswer(body?.approval) : null;
+      let approvedCall: { name: string; arguments: Record<string, unknown> } | undefined;
+      if (approvalAnswer) {
+        const recorded = await recordApproval(activeChatId, approvalAnswer);
+        if ("error" in recorded) {
+          send({ type: "error", message: recorded.error });
+          close();
+          return;
+        }
+        approvedCall = recorded.call;
+      }
+
       await db.insert(chatMessagesTable).values({
         chatId: activeChatId,
         role: "user",
@@ -230,13 +246,23 @@ export async function POST(req: NextRequest) {
         const deepThinking = body?.deepThinking === true && !deepResearch;
         // One Langfuse trace per turn, grouped by chat (lib/tracing.ts). A
         // no-op when tracing is off.
+        // The turn runs inside one span, so its trace id is known for the
+        // "Trace" link on the answer.
+        let turnTraceUrl: string | null = null;
+        const traced = <T,>(name: string, run: () => Promise<T>): Promise<T> =>
+          tracingConfigured()
+            ? startActiveObservation(name, async () => {
+              turnTraceUrl = traceUrl(getActiveTraceId() ?? "");
+              return run();
+            })
+            : run();
         const traceAttributes = {
           traceName: deepResearch ? "agent: deep research" : deepThinking ? "agent: deep thinking" : "agent",
           sessionId: activeChatId,
           tags: [settings.localLlm ? "local" : "openrouter", settings.localLlm?.model ?? settings.openrouterModel],
         };
         const { finalContent, steps, sources, webSources: foundWebSources, rerankMethod, llmCallCount: agentCalls, promptTokens, thinking, route } =
-          await propagateAttributes(traceAttributes, () => runAgentLoop(
+          await traced(traceAttributes.traceName, () => propagateAttributes(traceAttributes, () => runAgentLoop(
           question,
           history,
           summary,
@@ -259,8 +285,11 @@ export async function POST(req: NextRequest) {
           },
           timing,
           { documentIds, abortSignal: req.signal, deepThinking, deepResearch, attachmentQuestion: attachment ? query : undefined,
-            timeZone: validTimeZone(body?.timeZone) }
-        ));
+            timeZone: validTimeZone(body?.timeZone), approvedCall }
+        )));
+        // Set inside the span's callback, which TypeScript can't follow.
+        const traceLink = turnTraceUrl as string | null;
+        if (traceLink) send({ type: "trace", url: traceLink });
 
         const llmCallCount = agentCalls + compactionCalls;
         const durationMs = Date.now() - turnStartedAt;
@@ -301,7 +330,7 @@ export async function POST(req: NextRequest) {
             durationMs,
             promptTokens,
             editGroupId,
-            agentOptions: { deepThinking, deepResearch, thinking, ...(route && { route }) },
+            agentOptions: { deepThinking, deepResearch, thinking, ...(route && { route }), ...(traceLink && { traceUrl: traceLink }) },
           })
           .returning();
         awaitingReply = false;

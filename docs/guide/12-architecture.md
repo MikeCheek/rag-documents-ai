@@ -165,7 +165,9 @@ instrumentation.ts   Starts the background worker with the server
 4. The model calls tools in rounds (`lib/agent/tools.ts`, `lib/agent/mcp.ts`,
    `lib/agent/custom-tools.ts`) until it answers or reaches its step limit.
    A failed call comes back with a diagnosis of whose fault it was
-   (`lib/agent/tool-failure.ts`).
+   (`lib/agent/tool-failure.ts`). A call to an MCP tool that changes
+   something is held for the user's approval and the turn ends; the answer
+   to its card arrives with the next message (`lib/agent/approvals.ts`).
 
 **Uploads** go to the background worker (`lib/jobs/`): text extraction and
 OCR, splitting into passages, embeddings, a summary, and image descriptions
@@ -174,14 +176,18 @@ OCR, splitting into passages, embeddings, a summary, and image descriptions
 **Local model requests** from all of these go through one queue, one at a
 time (`lib/rag/local-queue.ts`), because llama.cpp's parallel slots share
 one context cache. The worker runs in the same process as the app
-(`instrumentation.ts`), so one queue covers both.
+(`instrumentation.ts`), so one queue covers both. The queue checks that
+the server answers before each request, so a stopped server fails in
+seconds.
 
 ## Tests and checks
 
 - `npm test` runs the unit tests. Set `TEST_DATABASE_URL` to also run the
   integration tests against PostgreSQL.
-- `npm run typecheck` checks types.
+- `npm run typecheck` checks types, and `npm run lint` runs ESLint with
+  Next.js's rules (including React's rules for hooks).
 - `npm run eval`, `npm run eval:answers` and `npm run eval:routing`
-  measure retrieval, answers and the agent router (see
+  measure retrieval, answers and the agent router, and `npm run
+  eval:agent` runs agent tasks against the running app (see
   [Benchmarks](11-benchmarks.md)).
 - CI on GitHub runs the type check, the tests with a database, and a build.

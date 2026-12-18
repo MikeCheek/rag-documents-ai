@@ -6,6 +6,8 @@ export type StreamEvent =
   | { type: "stage"; stage: string; detail?: string }
   | { type: "token"; content: string }
   | { type: "token_reset" }
+  /** Agent mode: this turn's trace in Langfuse (lib/tracing.ts). */
+  | { type: "trace"; url: string }
   | { type: "citation_check"; citationCheck: unknown }
   | { type: "sources"; sources: unknown[]; rerankMethod: string | null }
   | { type: "agent_step"; step: unknown }

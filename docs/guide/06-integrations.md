@@ -95,6 +95,24 @@ as `<server>__<tool>`.
 - Connecting times out after 10 seconds, a tool call after 30 seconds, and
   results are cut to 8,000 characters.
 - You can switch individual tools of a server off.
+- **Tools that change something ask first.** A tool that changes something
+  outside the conversation (adding to a cart, booking, sending a message)
+  doesn't run when the agent calls it. The call is shown under the answer
+  with its exact values and **Approve** and **Decline** buttons, and the
+  agent says what it would do. Approving makes exactly that call, with the
+  values shown, and the agent answers with the result. Declining tells the
+  agent not to.
+  - Which tools ask: the server's own MCP annotations decide when it gives
+    them (`readOnlyHint`, `destructiveHint`; lastminute.com marks its cart
+    and luggage tools as changing). Otherwise a name that starts with an
+    action and names a thing (`create_issue`, `send_message`,
+    `add_luggage`) asks; a bare `add` doesn't.
+  - Settings → MCP servers marks these tools **asks first**.
+  - Only the latest answer's card can be answered, once. One action waits
+    at a time.
+- **Decoration is removed from descriptions.** Rule lines (`═══`, `───`)
+  and box-drawing around headings are dropped before descriptions are
+  sent, which saves about 250 tokens on lastminute.com's `search_flights`.
 - **Tools that don't fit are listed, not lost.** Tool definitions are sent
   with every request, and one server can be huge: lastminute.com's 23 tools
   take about 16,000 tokens, more than a local model's whole window. When
@@ -116,8 +134,9 @@ as `<server>__<tool>`.
     language.
   - Loaded tools together get at most a quarter of the model's window.
     The best-matching tool is kept whole; the others are shortened or
-    left out first. A shortened description keeps the lines that explain
-    its parameters.
+    left out first, and tools that change something give way before
+    read-only ones (so `search_flights` is kept over the cart tools). A
+    shortened description keeps the lines that explain its parameters.
     The activity panel shows what was loaded and why.
 
 ## Security

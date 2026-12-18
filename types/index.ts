@@ -70,6 +70,17 @@ export type AgentStep =
   /** The model's own reasoning for one round (Deep thinking / Deep research). */
   | { type: "reasoning"; content: string }
   | { type: "tool_call"; id: string; name: string; arguments: Record<string, unknown> }
+  /**
+   * A call to a tool that changes something, held until the user approves
+   * it with the buttons under the answer. Approving makes exactly this call.
+   */
+  | {
+      type: "approval";
+      id: string;
+      name: string;
+      arguments: Record<string, unknown>;
+      status: "pending" | "approved" | "declined";
+    }
   | {
       type: "tool_result";
       id: string;
@@ -210,6 +221,8 @@ export type MessageAttachment = {
 export type AgentOptions = {
   deepThinking: boolean;
   deepResearch: boolean;
+  /** This turn's trace in Langfuse, when tracing is on (lib/tracing.ts). */
+  traceUrl?: string;
   route?: {
     route: import("@/lib/agent/route").Route;
     topSimilarity: number | null;
@@ -377,7 +390,7 @@ export type McpServerRecord = {
   createdAt: string;
 };
 
-export type McpToolInfo = { name: string; description: string; enabled: boolean };
+export type McpToolInfo = { name: string; description: string; enabled: boolean; /** Runs only after the user approves. */ changesState?: boolean };
 
 export type DocumentScopeEntry = { id: string; name: string };
 

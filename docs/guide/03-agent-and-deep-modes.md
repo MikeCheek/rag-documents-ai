@@ -59,6 +59,10 @@ Some MCP servers report a failure inside a normal reply
 
 ### Codes and IDs
 
+In results, codes are shown as the tool gives them: the agent is told not
+to expand a code into a name from memory (a small model called Ryanair's
+`FR` "Air France").
+
 Some tools take codes rather than names: lastminute.com's flight search
 wants IATA airport codes (TRN for Turin, CTA for Catania). A small local
 model tends to guess them from memory, and guesses wrong often enough

@@ -151,7 +151,24 @@ export function ChatView({
     toggleSpeak: (id: string, content: string) => void;
     addToShelf: (source: WebSource) => Promise<AddToShelfResult>;
     send: (text: string) => void;
+    decideApproval: (messageId: string, stepId: string, decision: "approve" | "decline") => void;
   }>(null!);
+
+  /** Answers an approval card: marks it at once, then sends the decision as the next turn. */
+  function decideApproval(messageId: string, stepId: string, decision: "approve" | "decline") {
+    if (isBusy) return;
+    const message = messages.find((m) => m.id === messageId);
+    const step = message?.agentSteps?.find((s) => s.type === "approval" && s.id === stepId);
+    if (!step || step.type !== "approval") return;
+    const tool = step.name.split("__").at(-1)!.replace(/[_-]+/g, " ");
+    setMessages((prev) => prev.map((m) => m.id !== messageId ? m : {
+      ...m,
+      agentSteps: m.agentSteps?.map((s) => s.type === "approval" && s.id === stepId
+        ? { ...s, status: decision === "approve" ? "approved" as const : "declined" as const }
+        : s),
+    }));
+    void send(decision === "approve" ? `Approved: ${tool}` : `Declined: don't ${tool}.`, undefined, { stepId, decision });
+  }
 
   async function addToShelf(source: WebSource): Promise<AddToShelfResult> {
     try {
@@ -305,16 +322,22 @@ export function ChatView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages, chatId]);
 
-  async function send(text: string, editGroupId?: string) {
+  /**
+   * `approval` answers an approval card on the latest answer: the server
+   * records the decision and, when approved, makes exactly that call.
+   */
+  async function send(text: string, editGroupId?: string, approval?: { stepId: string; decision: "approve" | "decline" }) {
     const question = text.trim();
     if (!question || isBusy) return;
+    // Approvals belong to Agent mode, whichever mode is selected now.
+    const turnMode: "rag" | "agent" = approval ? "agent" : mode;
     // A chat that turned out not to exist can't be continued: this message
     // starts a new one (and the flag is cleared, so the next message
     // continues that new chat rather than starting yet another).
     const targetChatId = notFound ? null : chatId;
     setNotFound(false);
 
-    setInput("");
+    if (!approval) setInput("");
     setIsBusy(true);
 
     const controller = new AbortController();
@@ -323,19 +346,19 @@ export function ChatView({
     const documentScope = activeScope.length
       ? readyDocs.filter((d) => activeScope.includes(d.id)).map((d) => ({ id: d.id, name: d.name }))
       : null;
-    const sentImage = image;
-    setImage(null);
+    const sentImage = approval ? null : image;
+    if (!approval) setImage(null);
     const userMsg: ChatMessage = {
       id: uid(),
       role: "user",
       content: question,
-      mode,
+      mode: turnMode,
       editGroupId,
       documentScope,
       attachment: sentImage ? { name: sentImage.name, previewUrl: sentImage.dataUrl } : undefined,
     };
     const agentOptions =
-      mode === "agent"
+      turnMode === "agent" && !approval
         ? { deepThinking: activeDeepMode === "thinking", deepResearch: activeDeepMode === "research" }
         : undefined;
     const assistantId = uid();
@@ -343,7 +366,7 @@ export function ChatView({
       id: assistantId,
       role: "assistant",
       content: "",
-      mode,
+      mode: turnMode,
       agentOptions,
       isStreaming: true,
       editGroupId,
@@ -387,13 +410,14 @@ export function ChatView({
         body: JSON.stringify({
           query: question,
           chatId: targetChatId ?? undefined,
-          mode,
+          mode: turnMode,
           // For today's date in the agent's prompt ("next week" is relative).
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           editGroupId,
           documentIds: activeScope.length ? activeScope : undefined,
           image: sentImage ? { name: sentImage.name, mimeType: sentImage.mimeType, data: sentImage.dataUrl } : undefined,
           ...agentOptions,
+          ...(approval && { approval }),
         }),
         signal: controller.signal,
       });
@@ -459,6 +483,10 @@ export function ChatView({
             update({ content });
           } else if (event.type === "error") {
             update({ error: event.message, isStreaming: false });
+          } else if (event.type === "trace") {
+            setMessages((prev) => prev.map((m) => m.id === assistantId
+              ? { ...m, agentOptions: { deepThinking: false, deepResearch: false, ...m.agentOptions, traceUrl: String(event.url) } }
+              : m));
           } else if (event.type === "context") {
             setContext(event.context as ContextUsage);
           } else if (event.type === "done") {
@@ -606,7 +634,7 @@ export function ChatView({
     setVersionIndexByGroup((prev) => ({ ...prev, [editGroupId]: target }));
   }
 
-  latest.current = { saveEdit, navigateVersion, toggleSpeak, addToShelf, send };
+  latest.current = { saveEdit, navigateVersion, toggleSpeak, addToShelf, send, decideApproval };
 
   return (
     <div className="flex-1 flex min-w-0">
@@ -670,6 +698,9 @@ export function ChatView({
                     onAddToShelf={(source) => latest.current.addToShelf(source)}
                     showFollowUps={m.id === lastAnswerId && !isBusy}
                     onFollowUp={(question) => latest.current.send(question)}
+                    onApproval={m.id === lastAnswerId && !isBusy
+                      ? (stepId, decision) => latest.current.decideApproval(m.id, stepId, decision)
+                      : undefined}
                   />
                 );
               })}

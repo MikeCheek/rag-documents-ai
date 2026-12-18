@@ -154,6 +154,7 @@ export async function listServerTools(server: McpServerConfig): Promise<McpToolI
       name: t.name,
       description: t.description ?? "",
       enabled: !server.disabledTools.includes(t.name),
+      changesState: changesState(t),
     }));
   } finally {
     await client.close().catch(() => {});
@@ -165,9 +166,51 @@ export type McpAgentTool = {
   /** The server it comes from, for the tool catalog. */
   server?: string;
   description: string;
+  /** Changes something (a cart, a booking, a message): runs only after the user approves. */
+  changesState?: boolean;
   inputSchema: Record<string, unknown>;
   call: (args: Record<string, unknown>) => Promise<{ success: boolean; result: unknown }>;
 };
+
+// Verbs that start the name of a tool that changes something, for servers
+// that don't say (MCP's readOnlyHint / destructiveHint annotations).
+const ACTION_VERBS = new Set([
+  "add", "append", "apply", "approve", "archive", "assign", "book", "buy", "cancel", "change", "charge",
+  "checkout", "close", "commit", "confirm", "create", "delete", "deploy", "disable", "edit", "enable",
+  "execute", "insert", "invite", "merge", "modify", "move", "order", "pay", "post", "publish", "purchase",
+  "push", "put", "remove", "rename", "reply", "reserve", "reset", "run", "save", "schedule", "send", "set",
+  "share", "submit", "transfer", "trigger", "unsubscribe", "update", "upload", "upsert", "write",
+]);
+
+/**
+ * Whether a tool changes something outside the conversation. The server's
+ * own annotations decide when it gives them (lastminute.com marks
+ * create_cart and add_luggage readOnlyHint: false, search_flights true);
+ * otherwise the first word of the name does ("create_issue", "sendMessage").
+ * A verb alone says too little: a calculator's "add" changes nothing.
+ */
+export function changesState(tool: { name: string; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } | null }): boolean {
+  const hints = tool.annotations ?? {};
+  if (hints.destructiveHint === true) return true;
+  if (typeof hints.readOnlyHint === "boolean") return !hints.readOnlyHint;
+  const words = tool.name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return words.length > 1 && ACTION_VERBS.has(words[0]);
+}
+
+/**
+ * A description without decoration: rule lines (═══, ───, ====) and runs of
+ * box-drawing characters around headings. They cost tokens on every round
+ * (about 250 on lastminute.com's search_flights) and tell the model nothing.
+ */
+export function cleanDescription(description: string): string {
+  return description
+    .split("\n")
+    .filter((line) => !/^\s*[═─━=\-*_~#•·]{4,}\s*$/u.test(line))
+    .map((line) => (/[═─━]{2,}/u.test(line) ? line.replace(/[═─━]{2,}/gu, "").trim() : line.replace(/[ \t]+$/u, "")))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
 
 export const definitionTokens = (t: Pick<McpAgentTool, "description" | "inputSchema">) =>
   Math.ceil(JSON.stringify([t.description, t.inputSchema]).length / 3.5);
@@ -237,9 +280,12 @@ function compactTool<T extends Pick<McpAgentTool, "name" | "description" | "inpu
  * room to call anything. Tools are taken in the order given (best match
  * first): each whole if it fits, else shortened if that fits, else left
  * out. So the tool the request most needs stays whole, and the others give
- * way first. Returns the tools kept and the names left out.
+ * way first. Tools that change something (carts, bookings) give way before
+ * read-only ones, except the first: lastminute.com lists its cart and
+ * luggage tools before search_flights, which was left out on a small
+ * window. Returns the tools kept and the names left out.
  */
-export function fitMcpTools<T extends Pick<McpAgentTool, "name" | "description" | "inputSchema">>(
+export function fitMcpTools<T extends Pick<McpAgentTool, "name" | "description" | "inputSchema" | "changesState">>(
   tools: T[],
   budgetTokens: number
 ): { tools: T[]; dropped: string[] } {
@@ -248,7 +294,11 @@ export function fitMcpTools<T extends Pick<McpAgentTool, "name" | "description" 
   const kept: T[] = [];
   const dropped: string[] = [];
   let used = 0;
-  for (const tool of tools) {
+  const ordered = [
+    ...tools.filter((t, i) => i === 0 || !t.changesState),
+    ...tools.filter((t, i) => i > 0 && t.changesState),
+  ];
+  for (const tool of ordered) {
     const whole = definitionTokens(tool);
     if (used + whole <= budgetTokens) {
       kept.push(tool);
@@ -293,7 +343,8 @@ export async function openMcpTools(abortSignal?: AbortSignal): Promise<{
           tools.push({
             name: mcpToolName(server.name, t.name),
             server: server.name,
-            description: `[${server.name}] ${t.description ?? t.title ?? t.name}`,
+            description: `[${server.name}] ${cleanDescription(t.description ?? t.title ?? t.name)}`,
+            changesState: changesState(t),
             inputSchema: (t.inputSchema as Record<string, unknown>) ?? { type: "object", properties: {} },
             call: async (args) => {
               try {

@@ -472,6 +472,79 @@ describe("runAgentLoop", () => {
     });
   });
 
+  describe("actions that need approval", () => {
+    const shop = (calls: string[]) => [
+      {
+        name: "shop__search", server: "shop", description: "[shop] Search products.",
+        inputSchema: { type: "object", properties: { q: { type: "string" } }, required: ["q"] },
+        call: async (args: any) => { calls.push(`search ${args.q}`); return { success: true, result: '{"items":[{"id":"p1"}]}' }; },
+      },
+      {
+        name: "shop__add_to_cart", server: "shop", description: "[shop] Add a product to the cart.", changesState: true,
+        inputSchema: { type: "object", properties: { id: { type: "string" }, quantity: { type: "number" } }, required: ["id"] },
+        call: async (args: any) => { calls.push(`add ${args.id} x${args.quantity}`); return { success: true, result: '{"cart":"c9"}' }; },
+      },
+    ];
+
+    it("holds the call, shows it for approval and ends the turn without running it", async () => {
+      const calls: string[] = [];
+      mcpState.tools = shop(calls);
+      mcpState.failures = [];
+      model.current = new MockLanguageModelV4({
+        doStream: [
+          round([{ type: "tool-call", toolCallId: "c1", toolName: "shop__add_to_cart", input: '{"id":"p1","quantity":2}' }], "tool-calls"),
+          round(text("t2", "I'll add two of p1 to your cart once you approve."), "stop"),
+        ],
+      });
+      const { cb, events } = callbacks();
+      const result = await runAgentLoop("add two p1 to my cart", [], null, "chat", settings, cb, new TimingCollector());
+      expect(calls).toEqual([]);
+      const approval = result.steps.find((s) => s.type === "approval");
+      expect(approval).toMatchObject({ name: "shop__add_to_cart", arguments: { id: "p1", quantity: 2 }, status: "pending" });
+      expect(events).toContain("step:approval:shop__add_to_cart");
+      const second = (model.current as any).doStreamCalls[1];
+      expect(second.toolChoice).toEqual({ type: "none" });
+      expect(JSON.stringify(second.prompt)).toContain("waiting for the user's approval");
+      expect(result.finalContent).toContain("once you approve");
+    });
+
+    it("runs read-only tools without asking", async () => {
+      const calls: string[] = [];
+      mcpState.tools = shop(calls);
+      mcpState.failures = [];
+      model.current = new MockLanguageModelV4({
+        doStream: [
+          round([{ type: "tool-call", toolCallId: "c1", toolName: "shop__search", input: '{"q":"lamp"}' }], "tool-calls"),
+          round(text("t2", "Found p1."), "stop"),
+        ],
+      });
+      const result = await runAgentLoop("find a lamp", [], null, "chat", settings, callbacks().cb, new TimingCollector());
+      expect(calls).toEqual(["search lamp"]);
+      expect(result.steps.some((s) => s.type === "approval")).toBe(false);
+    });
+
+    it("makes an approved call first, with the arguments the user approved", async () => {
+      const calls: string[] = [];
+      mcpState.tools = shop(calls);
+      mcpState.failures = [];
+      model.current = new MockLanguageModelV4({
+        doStream: [
+          // The model changes the quantity: the approved arguments are used anyway.
+          round([{ type: "tool-call", toolCallId: "c1", toolName: "shop__add_to_cart", input: '{"id":"p1","quantity":5}' }], "tool-calls"),
+          round(text("t2", "Added to cart c9."), "stop"),
+        ],
+      });
+      const result = await runAgentLoop("Approved: add to cart", [], null, "chat", settings, callbacks().cb, new TimingCollector(),
+        { approvedCall: { name: "shop__add_to_cart", arguments: { id: "p1", quantity: 2 } } });
+      const first = (model.current as any).doStreamCalls[0];
+      expect(first.tools.map((t: any) => t.name)).toEqual(["shop__add_to_cart"]);
+      expect(first.toolChoice).toEqual({ type: "required" });
+      expect(calls).toEqual(["add p1 x2"]);
+      expect(result.steps.some((s) => s.type === "approval")).toBe(false);
+      expect(result.finalContent).toBe("Added to cart c9.");
+    });
+  });
+
   it("closes MCP connections even when the turn fails", async () => {
     model.current = new MockLanguageModelV4({
       doStream: [{ stream: simulateReadableStream({ chunks: [{ type: "error", error: new Error("boom") }] }) }],

@@ -9,6 +9,12 @@
 // the test chats are deleted afterwards (--keep leaves them); with
 // GET /mcp-servers, cases that need an MCP server are skipped when it isn't
 // enabled. Results are also appended to eval/results/agent-http.jsonl.
+//
+// --scores posts each case's result to Langfuse as a score on that answer's
+// trace ("agent-suite": pass or fail, with the failures as the comment), so
+// a run can be filtered and compared there. It needs tracing on in the app
+// and LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY in this script's environment
+// (LANGFUSE_PUBLIC_URL if Langfuse isn't at http://localhost:3100).
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 
 const endpoint = new URL(process.env.RR_ENDPOINT ?? "");
@@ -23,6 +29,26 @@ const file = args.find(arg => !arg.startsWith("--"));
 if (!file) throw new Error("Pass a JSON case file to eval-agent-http.mjs.");
 const only = args.find(arg => arg.startsWith("--only="))?.slice(7).split(",").filter(Boolean);
 const keep = args.includes("--keep");
+const scores = args.includes("--scores");
+const langfuseUrl = (process.env.LANGFUSE_PUBLIC_URL || "http://localhost:3100").replace(/\/+$/, "");
+if (scores && !(process.env.LANGFUSE_PUBLIC_KEY && process.env.LANGFUSE_SECRET_KEY)) {
+  throw new Error("--scores needs LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY.");
+}
+
+/** Records a case's result on its trace in Langfuse. */
+async function postScore(traceId, line) {
+  const auth = Buffer.from(`${process.env.LANGFUSE_PUBLIC_KEY}:${process.env.LANGFUSE_SECRET_KEY}`).toString("base64");
+  const response = await fetch(`${langfuseUrl}/api/public/scores`, {
+    method: "POST",
+    headers: { authorization: `Basic ${auth}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      traceId, name: "agent-suite", dataType: "BOOLEAN", value: line.pass ? 1 : 0,
+      comment: `${line.id}${line.failures.length ? `: ${line.failures.join("; ")}` : ""}`.slice(0, 1000),
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error(`Langfuse score failed: HTTP ${response.status}`);
+}
 
 const isStrings = value => Array.isArray(value) && value.every(item => typeof item === "string");
 const optional = (value, check) => value === undefined || check(value);
@@ -166,11 +192,13 @@ for (const test of cases) {
     const result = check(test, answer);
     line = { id: test.id, pass: result.failures.length === 0, failures: result.failures, seconds: Math.round((answer.durationMs ?? 0) / 1000),
       firstSource: result.firstSource, tools: result.tools, failedCalls: result.failedCalls, policy: result.policy,
-      answer: (answer.content ?? "").slice(0, 300) };
+      answer: (answer.content ?? "").slice(0, 300), ...(answer.agentOptions?.traceUrl && { trace: answer.agentOptions.traceUrl }) };
   } catch (error) {
     line = { id: test.id, pass: false, failures: [error.message] };
   }
   if (line.pass) passed++; else failed++;
+  const traceId = line.trace?.split("/").at(-1);
+  if (scores && traceId) await postScore(traceId, line).catch(error => console.error(error.message));
   console.log(JSON.stringify(line));
   await appendFile("eval/results/agent-http.jsonl", `${JSON.stringify({ runAt, ...line })}\n`);
 }

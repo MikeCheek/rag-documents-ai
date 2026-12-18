@@ -268,6 +268,36 @@ On December 17, 2026, with Qwen3 8B locally (12,800-token context):
 The remaining failures vary between runs: the calculator case and the
 first follow-up passed in the first run.
 
+After the code-lookup fix (December 17), two runs of the four flight
+cases: every failed call with a guessed code was followed by the lookup
+(`resolve_geography`) and a search that worked, and the follow-ups passed
+when they weren't cut off by time. The Italian flight question was once
+answered from this page, which describes those very tests; router policy
+10 starts with matching tools instead. That last change wasn't confirmed
+live: the local model server stopped answering during the run.
+
+### Running it
+
+```bash
+RR_ENDPOINT=http://127.0.0.1:3880/api/endpoints/<name> RR_ENDPOINT_TOKEN=rr_... \
+  npm run eval:agent -- [--only=flights-english,flights-italian] [--keep] [--scores]
+```
+
+- Use `127.0.0.1`, not `localhost`: Node may try IPv6 first and fail.
+- The endpoint needs `POST /chat` and `GET /chats/{id}`; with
+  `DELETE /chats/{id}` the test chats are removed afterwards, and with
+  `GET /mcp-servers` cases for a server that isn't enabled are skipped.
+  A scoped endpoint with just those four is enough: don't use a
+  full-access one for a scheduled run.
+- `--scores` records each case on its answer's trace in Langfuse, as an
+  `agent-suite` score (pass or fail, with the failures as its comment).
+  It needs tracing on and `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` in
+  the environment.
+- With a local model a full run takes 20 to 30 minutes. To run it every
+  night on Windows, a scheduled task can call a small script that sets
+  the two variables and runs the command above, for example
+  `schtasks /Create /SC DAILY /ST 03:00 /TN "Reading Room agent suite" /TR "<path to the script>"`.
+
 ## Local versus hosted answer quality
 
 On December 14, 2026, a Docker sandbox compared the laptop's Qwen3 8B

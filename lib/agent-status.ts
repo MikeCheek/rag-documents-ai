@@ -112,6 +112,8 @@ export type TimelineSegment =
 export function timelineSegments(steps: AgentStep[]): TimelineSegment[] {
   const segments: TimelineSegment[] = [];
   for (const step of steps) {
+    // Shown as a card under the answer (ApprovalCard), not in the activity.
+    if (step.type === "approval") continue;
     if (step.type === "message" && step.byModel) {
       segments.push({ kind: "text", content: step.content });
       continue;

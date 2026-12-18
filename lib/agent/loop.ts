@@ -95,6 +95,8 @@ export type AgentLoopResult = {
 /** A custom or MCP tool, before it's turned into an AI SDK tool. */
 type ExtensionDef = CatalogTool & {
   inputSchema: Record<string, unknown>;
+  /** Changes something: runs only after the user approves (see approvalGate). */
+  changesState?: boolean;
   run: (args: Record<string, unknown>) => Promise<ToolOutcome>;
 };
 
@@ -265,7 +267,16 @@ type AgentLoopOptions = {
   attachmentQuestion?: string;
   /** The user's time zone, from the browser, for today's date in the prompt. */
   timeZone?: string;
+  /**
+   * A call the user approved with the buttons under the last answer: this
+   * turn makes exactly that call first (its recorded arguments, whatever
+   * the model writes), then answers with the result.
+   */
+  approvedCall?: { name: string; arguments: Record<string, unknown> };
 };
+
+/** The result the model sees when a tool that changes something is held for approval. */
+export const APPROVAL_PENDING_RESULT = "Not run yet: this action changes something, so the app asked the user to approve it first. The user now sees Approve and Decline buttons for this exact call.";
 
 export async function runAgentLoop(
   query: string,
@@ -415,11 +426,33 @@ async function runAgentTurn(
       run: (args) => executeCustomTool(record, args, record.connectionId ? connections.get(record.connectionId) : null),
     });
   }
+  // Tools that change something (a cart, a booking, a message) wait for
+  // the user: the first call is held and shown with Approve and Decline
+  // buttons, and the turn ends. Approving starts a turn that makes exactly
+  // that call (options.approvedCall). One action waits at a time.
+  let pendingApproval: { name: string; arguments: Record<string, unknown> } | null = null;
+  let approvedUsed = false;
+  const approvalGate = (name: string, call: McpAgentTool["call"]) => async (args: Record<string, unknown>): Promise<ToolOutcome> => {
+    const approved = options.approvedCall;
+    if (approved && approved.name === name && !approvedUsed) {
+      approvedUsed = true;
+      return call(approved.arguments);
+    }
+    if (pendingApproval) {
+      return { success: true, result: `Not run: another action (${pendingApproval.name}) is already waiting for the user's approval. One at a time.` };
+    }
+    pendingApproval = { name, arguments: args };
+    const step: AgentStep = { type: "approval", id: `approval-${Date.now()}-${steps.length}`, name, arguments: args, status: "pending" };
+    steps.push(step);
+    callbacks.onStep(step);
+    return { success: true, result: APPROVAL_PENDING_RESULT };
+  };
   for (const mcpTool of mcp.tools) {
     if (builtinNameSet.has(mcpTool.name) || extensionDefs.some((e) => e.name === mcpTool.name)) continue;
     extensionDefs.push({
       name: mcpTool.name, group: mcpTool.server ?? mcpTool.name.split("__")[0], description: mcpTool.description,
-      inputSchema: mcpTool.inputSchema, run: (args) => mcpTool.call(args),
+      inputSchema: mcpTool.inputSchema, changesState: mcpTool.changesState,
+      run: mcpTool.changesState && !options.probeFirstStep ? approvalGate(mcpTool.name, mcpTool.call) : (args) => mcpTool.call(args),
     });
   }
   const extensionByName = new Map(extensionDefs.map((e) => [e.name, e]));
@@ -485,6 +518,8 @@ async function runAgentTurn(
     if (!preload.includes(lookup)) preload.push(lookup);
     codeLookups.push({ tool: name, params, lookup });
   }
+  const approvedCall = options.approvedCall && extensionByName.has(options.approvedCall.name) ? options.approvedCall : undefined;
+  if (approvedCall && !preload.includes(approvedCall.name)) preload.unshift(approvedCall.name);
   const initialExtensions = fitMcpTools(
     (loadEverything ? extensionDefs : preload.map((name) => extensionByName.get(name)!)),
     loadEverything ? Number.POSITIVE_INFINITY : extensionBudgetTokens
@@ -496,7 +531,8 @@ async function runAgentTurn(
       new Set(initialExtensions), catalogMaxChars)
     : null;
 
-  const activeRoute = routerMode === "observe" ? undefined : decision?.route;
+  // An approved call is the whole point of its turn: no Shelf or web lookup first.
+  const activeRoute = approvedCall ? "none" : routerMode === "observe" ? undefined : decision?.route;
   const systemPrompt = [
     `${AGENT_SYSTEM_PROMPT}${scopeSection}`,
     options.replayEvaluation ? null : todayLine(options.timeZone),
@@ -508,6 +544,16 @@ async function runAgentTurn(
       : null,
     deferredTools && initialExtensions.length
       ? `Loaded for this request because it matches them: ${initialExtensions.join(", ")}. Use them if they fit the request.`
+      : null,
+    // Qwen3 8B wrote "FR (Air France)" for Ryanair's code in flight results.
+    extensionDefs.length
+      ? "When a tool result gives codes (airlines, airports, currencies) without names, show them as given or with the name the result itself gives. Don't expand a code into a name from memory."
+      : null,
+    extensionDefs.some((e) => e.changesState)
+      ? "Tools that change something (carts, bookings, messages, records) run only after the user approves the call: when you call one, the app shows the user Approve and Decline buttons. Call one only when the user asked for that action, and never say an action was done unless its result says so."
+      : null,
+    approvedCall
+      ? `The user approved this call: ${approvedCall.name} with ${JSON.stringify(approvedCall.arguments)}. Make it now, then tell the user the result.`
       : null,
     ...codeLookups.filter((c) => initialExtensions.includes(c.tool)).map((c) =>
       `${c.tool} takes ${c.params.join(" and ")} as codes or IDs. Unless the user wrote the code itself, first call ${c.lookup}${initialExtensions.includes(c.lookup) ? "" : " (load it with load_tools)"} with the place or name in the user's own words, and use the code it returns. Don't use codes from memory.`),
@@ -1005,6 +1051,22 @@ async function runAgentTurn(
         toolChoice: "none" as const,
         instructions: `${systemPrompt}\n\n${BUDGET_EXHAUSTED_NOTE}`,
         ...((trimmed || restorePrefetch) && { messages: trimmed ?? inputMessages }),
+      };
+    }
+    // An action is waiting for the user's approval: this round only says so.
+    if (pendingApproval) {
+      return {
+        toolChoice: "none" as const,
+        instructions: `${systemPrompt}\n\n${pendingApproval.name} is waiting for the user's approval, with ${JSON.stringify(pendingApproval.arguments)}. In one or two sentences, in the user's language, say what it will do and that they can approve or decline it below. Don't say it has been done, and don't call any tool.`,
+        ...(trimmed && { messages: trimmed }),
+      };
+    }
+    if (approvedCall && !approvedUsed && activeNames().includes(approvedCall.name)) {
+      return {
+        activeTools: [approvedCall.name],
+        toolChoice: "required" as const,
+        instructions: `${systemPrompt}\n\nThe user approved ${approvedCall.name}. Call it now with ${JSON.stringify(approvedCall.arguments)}.`,
+        ...(trimmed && { messages: trimmed }),
       };
     }
     if (pendingLookup && activeNames().includes(pendingLookup)) {

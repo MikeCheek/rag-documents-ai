@@ -5,8 +5,8 @@ import ReactMarkdown from "react-markdown";
 import remarkMath from "remark-math";
 import remarkGfm from "remark-gfm";
 import rehypeKatex from "rehype-katex";
-import { Brain, ChevronDown, ChevronRight, Wrench, CheckCircle2, XCircle, MessageCircle, Sparkles, Clock } from "lucide-react";
-import { activitySummary, agentStatus, timelineSegments } from "@/lib/agent-status";
+import { Brain, ChevronDown, ChevronRight, Wrench, CheckCircle2, XCircle, MessageCircle, Sparkles, Clock, ShieldQuestion } from "lucide-react";
+import { activitySummary, agentStatus, prettyToolName, timelineSegments } from "@/lib/agent-status";
 import type { AgentStep } from "@/types";
 import { normalizeMathDelimiters } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
@@ -44,6 +44,9 @@ function StepRow({ step }: { step: AgentStep }) {
       </div>
     );
   }
+
+  // Shown as a card under the answer (ApprovalCard).
+  if (step.type === "approval") return null;
 
   // tool_result
   const Icon = step.success ? CheckCircle2 : XCircle;
@@ -195,6 +198,71 @@ function ActivityBlock({
           ))}
           {live && liveReasoning && <LiveReasoning text={liveReasoning} />}
         </div>
+      )}
+    </div>
+  );
+}
+
+function argumentText(value: unknown): string {
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  return text.length > 160 ? `${text.slice(0, 159)}…` : text;
+}
+
+/**
+ * A call to a tool that changes something (a cart, a booking), held until
+ * the user decides. Shows exactly what will be sent; approving makes that
+ * call in a new turn. Buttons only on the latest answer.
+ */
+export function ApprovalCard({
+  step,
+  onDecide,
+}: {
+  step: Extract<AgentStep, { type: "approval" }>;
+  /** Present when the user can still answer (the latest answer, nothing running). */
+  onDecide?: (decision: "approve" | "decline") => void;
+}) {
+  const { server, tool } = prettyToolName(step.name);
+  const entries = Object.entries(step.arguments).filter(([, v]) => v !== undefined && v !== null && v !== "");
+  return (
+    <div className="my-3 rounded-lg border border-brass-400/40 bg-brass-400/5 px-4 py-3" role="group" aria-label="Action waiting for approval">
+      <div className="flex items-center gap-2 text-sm text-paper-200">
+        <ShieldQuestion size={15} className="text-brass-300 shrink-0" />
+        <span>
+          {step.status === "pending" ? "Approve this action?" : step.status === "approved" ? "Approved" : "Declined"}
+          <span className="text-paper-400"> · {server ? `${server}: ` : ""}{tool}</span>
+        </span>
+      </div>
+      {entries.length > 0 && (
+        <dl className="mt-2 grid grid-cols-[auto,1fr] gap-x-3 gap-y-0.5 text-xs">
+          {entries.map(([key, value]) => (
+            <div key={key} className="contents">
+              <dt className="font-mono text-paper-400">{key}</dt>
+              <dd className="font-mono text-paper-300 break-all">{argumentText(value)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {step.status === "pending" && (
+        onDecide ? (
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              onClick={() => onDecide("approve")}
+              className="rounded-md bg-brass-400 px-3 py-1 text-xs font-medium text-ink-950 hover:bg-brass-300 transition-colors"
+            >
+              Approve
+            </button>
+            <button
+              type="button"
+              onClick={() => onDecide("decline")}
+              className="rounded-md border border-ink-500 px-3 py-1 text-xs text-paper-300 hover:border-paper-400 hover:text-paper-200 transition-colors"
+            >
+              Decline
+            </button>
+          </div>
+        ) : (
+          <p className="mt-2 text-xs text-paper-400">Not answered. Ask again to get a new approval.</p>
+        )
       )}
     </div>
   );

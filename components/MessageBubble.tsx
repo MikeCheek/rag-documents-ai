@@ -18,7 +18,7 @@ import { AlertTriangle, CornerDownRight, Bot, BookOpen, Clock, Copy, Check, Penc
 import type { AgentOptions, ChatMessage, CitationCheck, RetrievalCheck, Source, WebSource } from "@/types";
 import { normalizeMathDelimiters } from "@/lib/markdown";
 import { PipelineStatus } from "./PipelineStatus";
-import { AgentTimeline } from "./AgentSteps";
+import { AgentTimeline, ApprovalCard } from "./AgentSteps";
 import { WebSources, type AddToShelfResult } from "./WebSources";
 import { SpeakButton } from "./SpeakButton";
 import { cn, formatDuration, formatClockTime, formatPages } from "@/lib/utils";
@@ -137,6 +137,17 @@ function ModeBadge({
       {createdAt && (
         <span className="normal-case text-paper-400/60">{formatClockTime(createdAt)}</span>
       )}
+      {isAgent && agentOptions?.traceUrl && (
+        <a
+          href={agentOptions.traceUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="normal-case text-paper-400/80 underline decoration-dotted hover:text-paper-200"
+          title="Every model call and tool call of this answer, in Langfuse"
+        >
+          Trace
+        </a>
+      )}
     </div>
   );
 }
@@ -160,8 +171,11 @@ function MessageBubbleView({
   onAddToShelf,
   showFollowUps,
   onFollowUp,
+  onApproval,
 }: {
   message: ChatMessage;
+  /** Present on the latest answer while nothing runs: answers its approval cards. */
+  onApproval?: (stepId: string, decision: "approve" | "decline") => void;
   onCiteClick: (index: number) => void;
   /** Only the latest answer shows its suggested next questions. */
   showFollowUps?: boolean;
@@ -183,6 +197,17 @@ function MessageBubbleView({
 }) {
   const isUser = message.role === "user";
   const editRef = useRef<HTMLTextAreaElement>(null);
+  // Hooks run on every render, before the early return for questions.
+  const sourceCount = message.sources?.length ?? 0;
+  // The latest onCiteClick without changing the context value on every
+  // render (the parent passes a new arrow each time).
+  const citeRef = useRef(onCiteClick);
+  citeRef.current = onCiteClick;
+  const isStreaming = !!message.isStreaming;
+  const bubbleContext = useMemo(
+    () => ({ sourceCount, isStreaming, onCiteClick: (i: number) => citeRef.current(i) }),
+    [sourceCount, isStreaming]
+  );
 
   if (isUser) {
     if (isEditing) {
@@ -310,16 +335,6 @@ function MessageBubbleView({
   // RAG answers show the pipeline's stage until text arrives; the agent's
   // timeline shows its own live status.
   const showStageOnly = !isAgent && message.isStreaming && !message.content && message.stage;
-  const sourceCount = message.sources?.length ?? 0;
-  // The latest onCiteClick without changing the context value on every
-  // render (the parent passes a new arrow each time).
-  const citeRef = useRef(onCiteClick);
-  citeRef.current = onCiteClick;
-  const isStreaming = !!message.isStreaming;
-  const bubbleContext = useMemo(
-    () => ({ sourceCount, isStreaming, onCiteClick: (i: number) => citeRef.current(i) }),
-    [sourceCount, isStreaming]
-  );
 
 
   return (
@@ -424,6 +439,16 @@ function MessageBubbleView({
                   )}
 
                   {isAgent && message.agentSteps && !message.isStreaming && <SandboxFigures steps={message.agentSteps} />}
+
+                  {isAgent && !message.isStreaming && agentSteps.map((step) =>
+                    step.type === "approval" ? (
+                      <ApprovalCard
+                        key={step.id}
+                        step={step}
+                        onDecide={onApproval ? (decision) => onApproval(step.id, decision) : undefined}
+                      />
+                    ) : null
+                  )}
 
                   {isAgent && message.webSources && message.webSources.length > 0 && onAddToShelf && (
                     <WebSources

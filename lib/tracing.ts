@@ -17,6 +17,18 @@ export function tracingConfigured(env: Record<string, string | undefined> = proc
   return !!(env.LANGFUSE_PUBLIC_KEY && env.LANGFUSE_SECRET_KEY);
 }
 
+/**
+ * The Langfuse page of a trace, for the "Trace" link on an answer. The
+ * browser's address (LANGFUSE_PUBLIC_URL), not the one the app sends to:
+ * inside Docker that is host.docker.internal.
+ */
+export function traceUrl(traceId: string, env: Record<string, string | undefined> = process.env): string | null {
+  if (!tracingConfigured(env) || !/^[0-9a-f]{32}$/.test(traceId)) return null;
+  const base = (env.LANGFUSE_PUBLIC_URL || "http://localhost:3100").replace(/\/+$/, "");
+  const project = env.LANGFUSE_PROJECT_ID || "reading-room";
+  return `${base}/project/${encodeURIComponent(project)}/traces/${traceId}`;
+}
+
 export async function startTracing(): Promise<void> {
   if (started || !tracingConfigured()) return;
   started = true;
