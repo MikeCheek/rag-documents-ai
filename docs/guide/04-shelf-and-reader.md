@@ -8,7 +8,8 @@ from here.
 - Drop files on the upload area, or click **Choose files**. Several at once
   is fine.
 - **Formats**: PDF, Word (DOCX), Excel (XLSX), plain text (TXT), Markdown
-  (MD), CSV, and images (PNG, JPG, WebP). Each Excel sheet becomes a heading
+  (MD), CSV, code and data files (Python, JavaScript, JSON, YAML, SQL, shell
+  scripts and others, read as text), and images (PNG, JPG, WebP). Each Excel sheet becomes a heading
   and a table, with formulas as their computed values; up to 5,000 rows per
   sheet. The older `.xls` format isn't read: save it as `.xlsx` first.
 - **Size**: up to 25 MB per file by default (`MAX_UPLOAD_MB` changes it).

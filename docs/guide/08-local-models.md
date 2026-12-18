@@ -21,8 +21,8 @@ hosted reranking, still use their configured services.
    connection**: it checks for streamed answer text or reasoning.
 5. If the server needs a key, set `LOCAL_LLM_API_KEY` in `.env.local`.
 
-After that, the **OpenRouter / Local** switch under the message box changes
-between the two without opening Settings.
+After that, the model chip next to the send button changes between the
+two without opening Settings.
 
 **Agent mode** also needs the server to support tool calls, and a model
 whose chat template supports tools (Qwen 2.5/3, Llama 3.1+ and others).

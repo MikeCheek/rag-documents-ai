@@ -1,5 +1,6 @@
 "use client";
 
+import { SentFiles } from "./AttachFiles";
 import { SentImageChip } from "./ImageAttach";
 import { createContext, memo, useContext, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
@@ -277,6 +278,7 @@ function MessageBubbleView({
 
     return (
       <div className="flex flex-col items-end animate-rise group">
+        {message.files && message.files.length > 0 && <SentFiles files={message.files} />}
         {message.attachment && (
           <SentImageChip
             name={message.attachment.name}

@@ -129,7 +129,7 @@ export async function importWebDocument(
 
   if (!isHtml && !fileExt) {
     throw new WebImportError(
-      `This link is a ${response.contentType?.split(";")[0] ?? "file type"} the Shelf can't read. It takes web pages, PDF, DOCX, XLSX, TXT, MD and CSV.`
+      `This link is a ${response.contentType?.split(";")[0] ?? "file type"} the Shelf can't read. It takes web pages, PDF, DOCX, XLSX, and text and code files.`
     );
   }
   if (!isHtml && response.truncated) {

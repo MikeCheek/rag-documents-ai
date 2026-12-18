@@ -5,6 +5,7 @@ import { NextRequest } from "next/server";
 import { eq, inArray } from "drizzle-orm";
 import { getDb, chatsTable, chatMessagesTable, documentsTable } from "@/db";
 import { getLlmClient } from "@/lib/rag/clients";
+import { attachmentBudgetChars, parseChatFiles, withFiles } from "@/lib/rag/attachments";
 import { getActiveTraceId, propagateAttributes, startActiveObservation } from "@langfuse/tracing";
 import { ROOT_CONTEXT, context as otelContext } from "@opentelemetry/api";
 import { traceUrl, tracingConfigured } from "@/lib/tracing";
@@ -117,6 +118,18 @@ export async function POST(req: NextRequest) {
         return;
       }
 
+      // Other attached files arrive as text (read when attached:
+      // app/api/attachments), cut to fit the model's window.
+      const files = parseChatFiles(
+        body?.files,
+        attachmentBudgetChars((await contextLimitsFor(await getSettings())).windowTokens)
+      );
+      if (typeof files === "string") {
+        send({ type: "error", message: files });
+        close();
+        return;
+      }
+
       // An attached image is described first, with the question in mind,
       // and travels as text from there (lib/rag/vision.ts): every answering
       // model can use it, local ones included.
@@ -167,7 +180,7 @@ export async function POST(req: NextRequest) {
         attachment = { name: image.name, description };
       }
       // What the models get; the chat shows and stores the question alone.
-      const question = withAttachment(query, attachment);
+      const question = withFiles(withAttachment(query, attachment), files);
       const searchQuery = attachment ? `${query} ${attachment.description.slice(0, 400)}` : query;
 
       const db = getDb();
@@ -249,6 +262,7 @@ export async function POST(req: NextRequest) {
         editGroupId,
         documentScope,
         attachment,
+        files: files.length ? files : null,
       });
       awaitingReply = true;
 
@@ -303,7 +317,7 @@ export async function POST(req: NextRequest) {
             onReasoning: (text) => send({ type: "reasoning", text }),
           },
           timing,
-          { documentIds, abortSignal: req.signal, deepThinking, deepResearch, attachmentQuestion: attachment ? query : undefined,
+          { documentIds, abortSignal: req.signal, deepThinking, deepResearch, attachmentQuestion: attachment || files.length ? query : undefined,
             timeZone: validTimeZone(body?.timeZone), approvedCall }
         )));
         // Set inside the span's callback, which TypeScript can't follow.

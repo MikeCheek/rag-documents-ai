@@ -1,4 +1,5 @@
 import { withAttachment } from "./vision";
+import { withFiles } from "./attachments";
 import { and, asc, desc, eq, gt, sql } from "drizzle-orm";
 import { getDb, chatsTable, chatMessagesTable } from "@/db";
 import type { AppSettings, ContextUsage } from "@/types";
@@ -35,7 +36,7 @@ export async function loadChatContext(
 
   const afterId = chat.summarizedThroughId ?? 0;
   const rows = await db
-    .select({ role: chatMessagesTable.role, content: chatMessagesTable.content, attachment: chatMessagesTable.attachment,
+    .select({ role: chatMessagesTable.role, content: chatMessagesTable.content, attachment: chatMessagesTable.attachment, files: chatMessagesTable.files,
       scope: chatMessagesTable.documentScope, hasDocumentEvidence: sql<boolean>`case
         when jsonb_typeof(${chatMessagesTable.sources}) = 'array' then jsonb_array_length(${chatMessagesTable.sources}) > 0
         else false end` })
@@ -52,7 +53,7 @@ export async function loadChatContext(
   return {
     history: rows.map((r) => ({
       role: r.role as "user" | "assistant",
-      content: withAttachment(r.content, r.attachment),
+      content: withFiles(withAttachment(r.content, r.attachment), r.files),
       ...(r.role === "user" && { question: r.content, scoped: Array.isArray(r.scope) && r.scope.length > 0 }),
       ...(r.role === "assistant" && r.hasDocumentEvidence && { hasDocumentEvidence: true }),
     })),

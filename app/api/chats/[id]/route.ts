@@ -42,7 +42,10 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
         createdAt: chat.createdAt,
         updatedAt: chat.updatedAt,
       },
-      messages,
+      // Attached files go without their text: the chat shows their names.
+      messages: messages.map((m) =>
+        m.files ? { ...m, files: m.files.map(({ text: _text, ...file }) => file) } : m
+      ),
       // For the context gauge; a chat still loads if this can't be measured.
       context: await getSettings()
         .then((settings) => getContextUsage(params.id, settings))

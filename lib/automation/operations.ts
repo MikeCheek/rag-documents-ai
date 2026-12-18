@@ -42,6 +42,9 @@ const routes: Route[] = [
     GET: () => import("@/app/api/api-connections/route").then(route => route.GET()),
     POST: (req) => import("@/app/api/api-connections/route").then(route => route.POST(req)),
   } },
+  { path: "/attachments", handlers: {
+    POST: (req) => import("@/app/api/attachments/route").then(route => route.POST(req)),
+  } },
   { path: "/chat", handlers: {
     POST: (req) => import("@/app/api/chat/route").then(route => route.POST(req)),
   } },

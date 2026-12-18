@@ -185,7 +185,7 @@ same round run at the same time.
 
 ## Deep thinking
 
-Turned on with the **+** button, for one message. It runs in Agent mode.
+Turned on with **Tools → Deep modes**, for one message. It runs in Agent mode.
 
 - **With a model that reasons** (Qwen3, DeepSeek R1, gpt-oss and others):
   the model's high-reasoning setting is turned on, and its reasoning
@@ -202,7 +202,7 @@ with the conclusion.
 
 ## Deep research
 
-Also turned on with **+**, for one message. It gets at least 16 steps,
+Also turned on with **Tools → Deep modes**, for one message. It gets at least 16 steps,
 whatever the normal limit is, and follows a research routine:
 
 1. **Plan**: it writes 3–6 sub-questions first; you see them as its plan.

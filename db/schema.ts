@@ -228,6 +228,7 @@ export const chatMessagesTable = pgTable(
     retrievalCheck: jsonb("retrieval_check"), // RetrievalCheck | null — RAG mode, lib/rag/sufficiency.ts
     followUps: jsonb("follow_ups").$type<string[]>(), // suggested next questions, lib/rag/follow-ups.ts
     attachment: jsonb("attachment").$type<{ name: string; description: string }>(), // an image attached to a question
+    files: jsonb("files").$type<import("@/lib/rag/attachments").ChatFile[]>(), // other files attached to a question, with their text (lib/rag/attachments.ts)
     energy: jsonb("energy").$type<{ wh: number; co2g: number }>(), // assistant: energy measured for this turn (lib/energy)
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },

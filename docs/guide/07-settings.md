@@ -18,9 +18,9 @@ end).
   model on the same computer), the exact **model ID**, and **Test
   connection**, which checks the server can stream a reply. See
   [Local models](08-local-models.md).
-- **Switching in the chat**: once a local model is set up, the switch next
-  to the image button under the message box changes between **OpenRouter**
-  and **Local** in one click. It changes this same setting, for every
+- **Switching in the chat**: once a local model is set up, the model chip
+  next to the send button changes between **OpenRouter** and **Local** in
+  two clicks, and can pick another free OpenRouter model. It changes this same setting, for every
   answer, summary and agent step, and keeps the local model's address and
   ID while OpenRouter is in use.
 

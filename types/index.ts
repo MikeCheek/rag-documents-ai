@@ -107,6 +107,8 @@ export type ChatMessage = {
   followUpsLoading?: boolean;
   /** An image attached to this question: its name, and on the client a preview. */
   attachment?: MessageAttachment | null;
+  /** Other files attached to this question (their names; the text stays on the server). */
+  files?: SentFile[] | null;
   rerankMethod?: RerankResultMethod | string;
   agentSteps?: AgentStep[];
   /** Electricity measured for this answer's turn and its CO₂ (lib/energy). */
@@ -208,6 +210,16 @@ export type AppSettings = AppLimits & {
   notifyDocuments: boolean;
   notifyDaily: boolean;
   notifyHour: number;
+};
+
+/** A file attached to a question, as the chat shows it. */
+export type SentFile = {
+  name: string;
+  mimeType?: string;
+  chars: number;
+  truncated: boolean;
+  /** Set when the file was also added to the Shelf. */
+  documentId?: string | null;
 };
 
 export type MessageAttachment = {
@@ -324,6 +336,7 @@ export type StoredChatMessage = {
   retrievalCheck?: RetrievalCheck | null;
   followUps?: string[] | null;
   attachment?: { name: string; description: string } | null;
+  files?: SentFile[] | null;
   energy?: { wh: number; co2g: number } | null;
   createdAt: string;
 };

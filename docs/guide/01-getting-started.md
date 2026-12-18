@@ -65,9 +65,11 @@ the question to some of them.
   remember things across chats, or call your own APIs. Use it for questions
   that need several steps or information beyond your documents.
 
-The mode is chosen per message, so one chat can mix both. The **+** button
-in the prompt box turns on **Deep thinking** or **Deep research** for one
-message; both run in Agent mode.
+The mode is chosen per message, so one chat can mix both. The **Tools**
+button in the prompt box attaches files and turns on **Deep thinking** or
+**Deep research** for one message; both deep modes run in Agent mode. The
+model chip next to the send button shows which model answers, and picks
+another.
 
 ## Asking about the app itself
 

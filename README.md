@@ -42,6 +42,9 @@ server, such as llama.cpp, LM Studio or Local AI Lab).
 - **Search in**: limit a question to some of your documents.
 - **Follow-up questions**: three suggested next questions under the latest
   answer, one click to ask.
+- **Files in questions**: attach PDFs, Word and Excel files, text or code
+  to a question (or drop or paste them); their text goes with it, cut to
+  fit the model, and **Add to Shelf** keeps a file for later questions.
 - **Images in questions**: attach or paste a picture. A vision model
   describes it with your question in mind (text word for word, chart
   values, labels), and the answer works from that, with any model,
@@ -103,8 +106,8 @@ document. The ✕ hides it until tomorrow.
 
 ![The + menu under the prompt bar with Deep thinking and Deep research](docs/screenshots/composer-modes.png)
 
-The **+** button in the prompt bar turns on one of two deep modes, for a
-single message. Both run in Agent mode, and a tag next to "Search in" shows
+The **Tools** button in the prompt bar (**Deep modes ›**) turns on one of
+two deep modes, for a single message. Both run in Agent mode, and a tag next to "Search in" shows
 which one is on.
 
 - **Deep thinking** reasons before answering and checks the answer against
