@@ -76,7 +76,10 @@ describe("DocumentPanel", () => {
     await mount(1);
     const tabs = [...host!.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
     expect(tabs).toEqual(["Document", "Passages (2)", "PDF"]);
+    vi.doMock("unpdf/pdfjs", () => ({ getDocument: () => ({ promise: new Promise(() => {}) }), Util: {} }));
     act(() => (host!.querySelectorAll('[role="tab"]')[2] as HTMLButtonElement).click());
-    expect(host!.querySelector("iframe")?.getAttribute("src")).toBe("/api/documents/doc-1/file#page=2");
+    const whole = [...host!.querySelectorAll("a")].find((a) => a.textContent?.includes("Whole PDF"));
+    expect(whole?.getAttribute("href")).toBe("/api/documents/doc-1/file#page=2");
+    expect(host!.textContent).toContain("Drawing the page");
   });
 });

@@ -4,6 +4,7 @@ import {
   doublePrecision,
   index,
   pgTable,
+  primaryKey,
   serial,
   text,
   integer,
@@ -163,6 +164,36 @@ export const chunksTable = pgTable(
 // One row per call made to an external (or local) AI service, so the
 // dashboard can show usage against each provider's free-tier limits.
 // Energy profiling (lib/energy): one row per measured piece of work.
+/**
+ * Files attached to chat questions (lib/rag/attachments.ts): the original
+ * bytes, for the Python sandbox, and the whole text. `chatId` is set when
+ * the question is sent; files never sent are deleted after a day.
+ */
+export const chatAttachmentsTable = pgTable("chat_attachments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  chatId: uuid("chat_id").references(() => chatsTable.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  mimeType: text("mime_type").notNull(),
+  sizeBytes: integer("size_bytes").notNull(),
+  data: bytea("data").notNull(),
+  text: text("text").notNull(),
+  chars: integer("chars").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+/** Passages of a long attached file, embedded the first time it's searched. */
+export const chatAttachmentChunksTable = pgTable(
+  "chat_attachment_chunks",
+  {
+    attachmentId: uuid("attachment_id").notNull().references(() => chatAttachmentsTable.id, { onDelete: "cascade" }),
+    chunkIndex: integer("chunk_index").notNull(),
+    start: integer("start").notNull(),
+    content: text("content").notNull(),
+    embedding: vector("embedding", { dimensions: 384 }).notNull(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.attachmentId, t.chunkIndex] }) })
+);
+
 export const energySamplesTable = pgTable("energy_samples", {
   id: serial("id").primaryKey(),
   source: text("source").notNull(), // "local_model" | "cloud_model" | "app"

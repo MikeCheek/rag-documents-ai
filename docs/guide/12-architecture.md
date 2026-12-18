@@ -23,7 +23,7 @@ what the features do, see the other guides; this one is about the code.
 | Service | What it runs |
 |---|---|
 | `app` | The Next.js server: pages, API and agent. It also runs the **background worker** that indexes uploads (started from `instrumentation.ts`; set `DISABLE_BACKGROUND_WORKER=1` to run it separately with `npm run worker`). Reachable at `http://localhost:3880`. |
-| `db` | PostgreSQL 16 with the **pgvector** extension: documents, passages and their embeddings, chats, settings, jobs and usage. |
+| `db` | PostgreSQL 16 with the **pgvector** extension: documents, passages and their embeddings, chats (with files attached to questions and their passages), settings, jobs and usage. |
 | `sandbox` | Python 3.12 with numpy, pandas, scipy and matplotlib, for the `run_python` tool. It has no internet access, a read-only file system, and limits on memory, CPU and processes. |
 | `backup` | A daily database dump into `./backups`, keeping the newest 7. |
 
@@ -77,7 +77,7 @@ and MCP servers you add.
 
 | Library | Used for |
 |---|---|
-| **unpdf** | Text and images from PDFs (`lib/rag/extract-text.ts`, `lib/rag/document-images.ts`). |
+| **unpdf** | Text and images from PDFs (`lib/rag/extract-text.ts`, `lib/rag/document-images.ts`), and in the browser, the PDF pages drawn in the Sources panel with the cited passage highlighted (`components/PdfPassageView.tsx`, `lib/pdf-highlight.ts`). |
 | **@napi-rs/canvas** | Rendering PDF pages to images for OCR and figures. |
 | **mammoth** | Text from Word files (`.docx`). |
 | **exceljs** | Sheets from Excel files (`.xlsx`), as Markdown tables (`lib/rag/spreadsheet.ts`). |

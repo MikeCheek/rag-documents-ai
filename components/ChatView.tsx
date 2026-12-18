@@ -164,7 +164,7 @@ export function ChatView({
           prev.map((f) =>
             f.id !== item.id ? f
               : "error" in result ? { ...f, status: "error", error: result.error }
-                : { ...f, status: "ready", text: result.text, chars: result.chars }
+                : { ...f, status: "ready", attachmentId: result.id, chars: result.chars }
           )
         );
       })
@@ -410,7 +410,7 @@ export function ChatView({
       : null;
     const sentImage = approval ? null : image;
     if (!approval) setImage(null);
-    const sentFiles = approval ? [] : files.filter((f) => f.status === "ready" && f.text);
+    const sentFiles = approval ? [] : files.filter((f) => f.status === "ready" && f.attachmentId);
     if (!approval) setFiles([]);
     const userMsg: ChatMessage = {
       id: uid(),
@@ -484,7 +484,7 @@ export function ChatView({
           documentIds: activeScope.length ? activeScope : undefined,
           image: sentImage ? { name: sentImage.name, mimeType: sentImage.mimeType, data: sentImage.dataUrl } : undefined,
           files: sentFiles.length
-            ? sentFiles.map((f) => ({ name: f.file.name, mimeType: f.file.type, text: f.text, documentId: f.documentId }))
+            ? sentFiles.map((f) => ({ id: f.attachmentId, documentId: f.documentId }))
             : undefined,
           ...agentOptions,
           ...(approval && { approval }),

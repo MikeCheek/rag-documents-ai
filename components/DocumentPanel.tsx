@@ -7,6 +7,7 @@ import type { DocumentRecord, Source } from "@/types";
 import { findFocusSegment, passageRanges, type PassageRange } from "@/lib/rag/document-text";
 import { cn, formatPages } from "@/lib/utils";
 import { PassageList, readerLink } from "./PassageList";
+import { PdfPassageView } from "./PdfPassageView";
 
 type Segment = { chunkIndex: number; text: string; pageStart: number | null; pageEnd: number | null };
 type DocumentContent = {
@@ -255,17 +256,12 @@ export function DocumentPanel({
           />
         </div>
       ) : view === "pdf" && shown ? (
-        <div className="flex-1 flex flex-col min-h-0">
-          <p className="px-4 py-1.5 text-[11px] text-paper-400 border-b border-ink-600">
-            {page ? `Opened at page ${page}. ` : ""}The PDF can&apos;t highlight the passage: the Document tab does.
-          </p>
-          <iframe
-            key={`${shown.document.id}-${page ?? 1}`}
-            src={`/api/documents/${shown.document.id}/file${page ? `#page=${page}` : ""}`}
-            title={shown.document.name}
-            className="flex-1 w-full bg-ink-800 border-0"
-          />
-        </div>
+        <PdfPassageView
+          documentId={shown.document.id}
+          passage={source.content}
+          pageStart={source.pageStart ?? null}
+          pageEnd={source.pageEnd ?? null}
+        />
       ) : (
         <div className="flex-1 overflow-y-auto" ref={textRef}>
           {loading && !shown ? (

@@ -56,6 +56,8 @@ export function agentStatus(stage: string | undefined, detail?: string): AgentSt
       return { words: [], hint: "Compacting the conversation", tone: "wait" };
     case "describing":
       return { words: ["Squinting", "Taking a good look"], hint: "Looking at the image" };
+    case "reading_files":
+      return { words: ["Skimming", "Leafing through"], hint: "Finding the parts of the attached files that matter" };
     case "reasoning":
       return { words: THINKING, hint: "" };
     case "thinking":

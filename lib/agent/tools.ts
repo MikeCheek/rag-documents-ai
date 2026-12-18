@@ -14,8 +14,9 @@ import { guardedRequest } from "./ssrf-guard";
 import { htmlToReadable, looksLikeHtml } from "@/lib/web/readable";
 import { findPdfLink, isPdfUrl } from "@/lib/web/pdf-link";
 import { extractText } from "@/lib/rag/extract-text";
-import { documentAsFile, runForModel, runInSandbox, sandboxUrl } from "./sandbox";
+import { documentAsFile, runForModel, runInSandbox, sandboxUrl, type SandboxFile } from "./sandbox";
 import { importWebDocument, WebImportError } from "@/lib/web/import";
+import { attachmentData, chatAttachmentList, searchAttachmentChunks } from "@/lib/rag/attachments";
 
 // Every built-in tool follows the OpenAI-compatible function-calling shape,
 // which OpenRouter passes straight through to whichever underlying model is
@@ -95,7 +96,7 @@ export const BUILTIN_TOOL_DEFINITIONS = [
     function: {
       name: "run_python",
       description:
-        "Run a short Python 3 script in an isolated sandbox (no internet) with numpy, pandas, scipy and matplotlib. Use it whenever an answer needs real computation: statistics, data analysis of a CSV on the Shelf, checking a calculation or formula, simulations, or a chart from data. Pass Shelf documents in `files` (by name, as list_documents shows them); each one is available as data/<file name> (CSV stays CSV; other documents are given as their text). Print everything you need to see: only printed output comes back. matplotlib figures are saved automatically and shown to the user under your answer, so don't call plt.show() or save files. Time limit 30 seconds; nothing persists between runs.",
+        "Run a short Python 3 script in an isolated sandbox (no internet) with numpy, pandas, scipy and matplotlib. Use it whenever an answer needs real computation: statistics, data analysis of a CSV on the Shelf, checking a calculation or formula, simulations, or a chart from data. Pass files in `files` by name: files attached to this chat (the original file, e.g. a whole CSV or Excel workbook, even when only part of its text fit in the conversation) or Shelf documents (as list_documents shows them). Each one is available as data/<file name> (an attached file keeps its format; a Shelf CSV stays CSV; other Shelf documents are given as their text). Print everything you need to see: only printed output comes back. matplotlib figures are saved automatically and shown to the user under your answer, so don't call plt.show() or save files. Time limit 30 seconds; nothing persists between runs.",
       parameters: {
         type: "object",
         properties: {
@@ -103,10 +104,27 @@ export const BUILTIN_TOOL_DEFINITIONS = [
           files: {
             type: "array",
             items: { type: "string" },
-            description: "Optional: Shelf documents to make available in data/, by name (a unique part of the name is enough). At most 5.",
+            description: "Optional: files attached to this chat, or Shelf documents, to make available in data/, by name (a unique part of the name is enough). At most 5.",
           },
         },
         required: ["code"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "search_attached_files",
+      description:
+        "Search the files attached to this chat for passages about something. Use it when an attached file was too long to send whole (it's marked as cut) and the answer may be in a part you haven't seen. Returns the best passages, each with its file and position.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "What to look for, in a few words." },
+          file: { type: "string", description: "Optional: search only this attached file (a unique part of its name)." },
+          limit: { type: "number", description: "How many passages (1–10, default 5)." },
+        },
+        required: ["query"],
       },
     },
   },
@@ -248,6 +266,24 @@ export function isBuiltinTool(name: string): boolean {
 /** Tools actually offered to the model this turn - web_search is left out
  *  entirely (rather than offered and guaranteed to fail) when no SearXNG
  *  instance is configured. */
+async function execSearchAttachedFiles(args: Record<string, any>, context: ToolContext) {
+  const query = typeof args?.query === "string" ? args.query.trim() : "";
+  if (!query) throw new Error("query is required");
+  if (!context.chatId) throw new Error("No files are attached to this chat.");
+  let attached = await chatAttachmentList(context.chatId);
+  if (typeof args?.file === "string" && args.file.trim()) {
+    const wanted = args.file.trim().toLowerCase();
+    attached = attached.filter((a) => a.name.toLowerCase().includes(wanted));
+    if (!attached.length) throw new Error(`No attached file matches "${args.file}".`);
+  }
+  if (!attached.length) throw new Error("No files are attached to this chat.");
+  const limit = Math.min(Math.max(Math.round(Number(args?.limit) || 5), 1), 10);
+  const hits = await searchAttachmentChunks(attached.map((a) => a.id), query, limit);
+  return {
+    passages: hits.map((h) => ({ file: h.name, fromCharacter: h.start, text: h.content, similarity: Math.round(h.similarity * 100) / 100 })),
+  };
+}
+
 /** Built-in tools that change something: each call waits for the user's approval (lib/agent/loop.ts). */
 export const BUILTIN_ACTION_TOOLS = new Set(["add_to_shelf"]);
 
@@ -282,6 +318,8 @@ export function getAvailableBuiltinTools(settings: AppSettings) {
 export type ToolContext = {
   /** Documents the user restricted this turn to; undefined = all. */
   documentIds?: string[];
+  /** The chat, for files attached to it (lib/rag/attachments.ts). */
+  chatId?: string;
 };
 
 /**
@@ -490,9 +528,25 @@ async function execFindImages(args: { query?: unknown; limit?: unknown; document
 
 async function execRunPython(args: { code?: unknown; files?: unknown }, context: ToolContext): Promise<BuiltinToolOutcome> {
   const code = typeof args.code === "string" ? args.code : "";
-  const names = Array.isArray(args.files)
+  let names = Array.isArray(args.files)
     ? args.files.filter((f): f is string => typeof f === "string" && f.trim() !== "").slice(0, 5)
     : [];
+  // Files attached to this chat first, as the original file.
+  const attachedFiles: SandboxFile[] = [];
+  if (names.length && context.chatId) {
+    const attached = await chatAttachmentList(context.chatId);
+    const rest: string[] = [];
+    for (const name of names) {
+      const wanted = name.trim().toLowerCase().replace(/^data\//, "");
+      const match = attached.find((a) => a.name.toLowerCase() === wanted)
+        ?? (attached.filter((a) => a.name.toLowerCase().includes(wanted)).length === 1
+          ? attached.find((a) => a.name.toLowerCase().includes(wanted)) : undefined);
+      const file = match ? await attachmentData(match.id) : null;
+      if (file) attachedFiles.push({ name: file.name, base64: file.data.toString("base64") });
+      else rest.push(name);
+    }
+    names = rest;
+  }
   let ids = names.length ? await resolveDocumentNames(names) : [];
   // The user's scope for this question applies to files too.
   if (context.documentIds?.length) {
@@ -500,7 +554,7 @@ async function execRunPython(args: { code?: unknown; files?: unknown }, context:
     if (outside.length) throw new Error("Only the documents this question is limited to can be used as files.");
     ids = ids.filter((id) => context.documentIds!.includes(id));
   }
-  const files = await Promise.all(ids.map(documentAsFile));
+  const files = [...attachedFiles, ...(await Promise.all(ids.map(documentAsFile)))];
   const run = await runInSandbox(code, files);
   return { success: run.exitCode === 0 && !run.timedOut, result: runForModel(run), figures: run.figures };
 }
@@ -731,6 +785,8 @@ export async function executeBuiltinTool(
       }
       case "fetch_web_page":
         return await execFetchWebPage(args);
+      case "search_attached_files":
+        return { success: true, result: await execSearchAttachedFiles(args, context) };
       case "add_to_shelf":
         return { success: true, result: await execAddToShelf(args) };
       case "remember":

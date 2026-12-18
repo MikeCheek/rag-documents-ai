@@ -5,7 +5,7 @@ import { NextRequest } from "next/server";
 import { eq, inArray } from "drizzle-orm";
 import { getDb, chatsTable, chatMessagesTable, documentsTable } from "@/db";
 import { getLlmClient } from "@/lib/rag/clients";
-import { attachmentBudgetChars, parseChatFiles, withFiles } from "@/lib/rag/attachments";
+import { attachmentBudgetChars, fitFiles, linkAttachments, loadChatFiles, withFiles } from "@/lib/rag/attachments";
 import { getActiveTraceId, propagateAttributes, startActiveObservation } from "@langfuse/tracing";
 import { ROOT_CONTEXT, context as otelContext } from "@opentelemetry/api";
 import { traceUrl, tracingConfigured } from "@/lib/tracing";
@@ -118,17 +118,21 @@ export async function POST(req: NextRequest) {
         return;
       }
 
-      // Other attached files arrive as text (read when attached:
-      // app/api/attachments), cut to fit the model's window.
-      const files = parseChatFiles(
-        body?.files,
-        attachmentBudgetChars((await contextLimitsFor(await getSettings())).windowTokens)
-      );
-      if (typeof files === "string") {
-        send({ type: "error", message: files });
+      // Other attached files were stored when attached (app/api/attachments);
+      // they're cut to fit the model's window: a long one sends its start
+      // and the passages that matter for this question.
+      const loadedFiles = await loadChatFiles(body?.files, chatId ?? null);
+      if (typeof loadedFiles === "string") {
+        send({ type: "error", message: loadedFiles });
         close();
         return;
       }
+      if (loadedFiles.some((f) => f.text.length > 4_000)) send({ type: "stage", stage: "reading_files" });
+      const files = await fitFiles(
+        loadedFiles,
+        attachmentBudgetChars((await contextLimitsFor(await getSettings())).windowTokens),
+        query
+      );
 
       // An attached image is described first, with the question in mind,
       // and travels as text from there (lib/rag/vision.ts): every answering
@@ -264,6 +268,7 @@ export async function POST(req: NextRequest) {
         attachment,
         files: files.length ? files : null,
       });
+      await linkAttachments(files, activeChatId);
       awaitingReply = true;
 
       // ---------------------------------------------------------------

@@ -1,3 +1,4 @@
+import { publicFiles } from "@/lib/rag/attachments";
 import { NextRequest, NextResponse } from "next/server";
 import { isUuid } from "@/lib/utils";
 import { and, asc, eq } from "drizzle-orm";
@@ -43,9 +44,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
         updatedAt: chat.updatedAt,
       },
       // Attached files go without their text: the chat shows their names.
-      messages: messages.map((m) =>
-        m.files ? { ...m, files: m.files.map(({ text: _text, ...file }) => file) } : m
-      ),
+      messages: messages.map((m) => (m.files ? { ...m, files: publicFiles(m.files) } : m)),
       // For the context gauge; a chat still loads if this can't be measured.
       context: await getSettings()
         .then((settings) => getContextUsage(params.id, settings))

@@ -1,8 +1,8 @@
 "use client";
 
 // Files attached to a chat question besides images: PDFs, Word and Excel
-// files, text, code, data. Their text is read on the server as soon as
-// they're attached (app/api/attachments) and sent with the question
+// files, text, code, data. They're stored and read on the server as soon
+// as they're attached (app/api/attachments); the question sends their ids
 // (lib/rag/attachments.ts). Each can also be added to the Shelf.
 
 import { Check, FileCode2, FileSpreadsheet, FileText, Library, Loader2, X } from "lucide-react";
@@ -13,7 +13,8 @@ export type PendingFile = {
   id: string;
   file: File;
   status: "reading" | "ready" | "error";
-  text?: string;
+  /** The stored file (chat_attachments). */
+  attachmentId?: string;
   chars?: number;
   error?: string;
   shelf: "no" | "adding" | "added" | "failed";
@@ -45,15 +46,15 @@ function iconFor(name: string) {
   return FileText;
 }
 
-/** Reads a file's text on the server. */
-export async function readAttachment(file: File): Promise<{ text: string; chars: number } | { error: string }> {
+/** Stores the file on the server and reads its text there. */
+export async function readAttachment(file: File): Promise<{ id: string; chars: number } | { error: string }> {
   const form = new FormData();
   form.append("file", file);
   try {
     const res = await fetch("/api/attachments", { method: "POST", body: form });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) return { error: json.error ?? `The file couldn't be read (HTTP ${res.status}).` };
-    return { text: json.text, chars: json.chars };
+    return { id: json.id, chars: json.chars };
   } catch {
     return { error: "The file couldn't be sent to the server." };
   }

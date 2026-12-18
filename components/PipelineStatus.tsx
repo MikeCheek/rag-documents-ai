@@ -33,13 +33,14 @@ export function PipelineStatus({
   const isCompacting = stage === "compacting";
   // So is describing an attached image.
   const isDescribing = stage === "describing";
+  const isReadingFiles = stage === "reading_files";
 
   // A rate-limit wait happens *between* real pipeline stages, not as one
   // of them — remembering the last real stage keeps the stepper dots
   // where they were instead of visually resetting to nothing while
   // "rate_limited" (which matches none of the fixed stage keys) is active.
   const lastRealStageRef = useRef(stage);
-  if (!isWaiting && !isCompacting && !isDescribing) lastRealStageRef.current = stage;
+  if (!isWaiting && !isCompacting && !isDescribing && !isReadingFiles) lastRealStageRef.current = stage;
 
   const activeIndex = stages.findIndex((s) => s.key === lastRealStageRef.current);
 
@@ -71,7 +72,9 @@ export function PipelineStatus({
           );
         })}
       </div>
-      {isDescribing ? (
+      {isReadingFiles ? (
+        <p className="text-sm text-brass-300 font-mono animate-pulse">Finding the parts of the attached files that matter</p>
+      ) : isDescribing ? (
         <p className="text-sm text-brass-300 font-mono animate-pulse">Looking at the image{detail ? ` (${detail})` : ""}</p>
       ) : isCompacting ? (
         <p className="text-sm text-brass-300 font-mono flex items-center gap-1.5">

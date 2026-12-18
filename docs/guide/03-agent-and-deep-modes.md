@@ -14,7 +14,8 @@ results, and call more tools before it writes the answer. Switch to it with
 | `fetch_web_page` | Reads one public web page or online PDF and returns its title, site, author, date and article text (12,000 characters by default, at most 30,000). Every page read is recorded as a web source of the answer. |
 | `calculator` | Exact arithmetic, such as `(12 + 8) * 3 / 2`. |
 | `find_images` | Finds figures, charts and photos inside your documents by what they show, and puts them in the answer. Only pictures already described in the background are found (see [The Shelf](04-shelf-and-reader.md#images-inside-documents)). |
-| `run_python` | Runs Python code in a locked-down sandbox and returns its output and any plots. See [Running code](#running-code). Only offered when the sandbox is running. |
+| `run_python` | Runs Python code in a locked-down sandbox and returns its output and any plots. It can load Shelf documents and files attached to the chat (the original file, whole). See [Running code](#running-code). Only offered when the sandbox is running. |
+| `search_attached_files` | Searches the files attached to the chat for passages, when one was too long to send whole. Only offered in a chat with attached files. |
 | `current_datetime` | The current date and time in any time zone. |
 | `add_to_shelf` | Adds a public web page or online file (PDF, DOCX, XLSX, TXT, MD, CSV) to the Shelf, when you ask it to save something. It always asks first: an approval card shows the address, and nothing is downloaded until you approve. It works like the **Add to shelf** button (see [Web sources](#web-sources-and-add-to-shelf)). |
 | `remember`, `list_memories`, `forget` | Memory that lasts across chats (see below). |
@@ -101,6 +102,11 @@ monthly totals in my sales CSV" or "fit a trend line to these numbers".
   code by name; they appear in a `data/` folder. A CSV or text file is the
   original file; for other documents, it's their text. **Search in** limits
   which documents it can pass.
+- **Attached files**: files attached to the chat (see
+  [Files in a question](02-chat.md#files-in-a-question)) can be passed by
+  name too, as the original file: a whole CSV or Excel workbook, even when
+  only part of its text fit in the conversation. The agent is told which
+  files the chat has.
 - **Plots**: figures drawn with matplotlib come back as images under the
   answer (up to 4); click one to enlarge it.
 - **Limits**: 30 seconds per run, 1.5 GB of memory, no internet, and no

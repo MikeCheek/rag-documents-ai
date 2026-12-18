@@ -450,6 +450,8 @@ export type FreeModelInfo = {
   id: string;
   name: string;
   supportsTools: boolean;
+  /** Context window in tokens, when OpenRouter says. */
+  contextTokens?: number | null;
 };
 
 export type EmbeddingSpacePoint = {

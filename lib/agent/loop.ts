@@ -18,6 +18,7 @@ import {
   executeBuiltinTool,
   BUILTIN_ACTION_TOOLS,
 } from "./tools";
+import { chatAttachmentList } from "@/lib/rag/attachments";
 import {
   loadConnections,
   loadEnabledCustomTools,
@@ -346,7 +347,11 @@ async function runAgentTurn(
   const [customTools, connections] = options.replayEvaluation
     ? [[], new Map()] as const
     : await Promise.all([loadEnabledCustomTools(), loadConnections()]);
+  // Files attached anywhere in this chat: run_python can load them and
+  // search_attached_files searches them (lib/rag/attachments.ts).
+  const attachedFiles = options.replayEvaluation || !chatId ? [] : await chatAttachmentList(chatId).catch(() => []);
   const builtinDefs = getAvailableBuiltinTools(settings).filter(({ function: { name } }) =>
+    (name !== "search_attached_files" || attachedFiles.length > 0)).filter(({ function: { name } }) =>
     !options.replayEvaluation || ["search_documents", "list_documents", "calculator", "find_images",
       "current_datetime", "web_search", "fetch_web_page", "list_memories"].includes(name));
 
@@ -539,6 +544,11 @@ async function runAgentTurn(
     `${AGENT_SYSTEM_PROMPT}${scopeSection}`,
     options.replayEvaluation ? null : todayLine(options.timeZone),
     shelfLine,
+    attachedFiles.length
+      ? `Files attached in this chat: ${attachedFiles.map((f) => `"${f.name}" (${f.chars.toLocaleString("en")} characters)`).join(", ")}. Their text is in the user's messages, cut to fit when long. ${
+        builtinDefs.some((d) => d.function.name === "run_python") ? "run_python loads the original file by name (files: [\"name\"]) as data/<name>, so compute on the whole file there. " : ""
+      }search_attached_files finds passages in the parts you haven't seen.`
+      : null,
     promptLookup?.text,
     toolCatalog,
     translatedRequest
@@ -845,7 +855,7 @@ async function runAgentTurn(
           result: { recorded: options.replayEvaluation?.webResults.get(name) ?? [],
             note: "Recorded evidence for the original question. No live lookup was sent." },
         })
-        : executeBuiltinTool(name, args, settings, { documentIds: options.documentIds })
+        : executeBuiltinTool(name, args, settings, { documentIds: options.documentIds, chatId: chatId || undefined })
     ));
     prefetchExecutors.set(name, execute);
     toolMap[name] = tool({

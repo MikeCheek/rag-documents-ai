@@ -133,6 +133,9 @@ const routes: Route[] = [
     GET: () => import("@/app/api/mcp-servers/route").then(route => route.GET()),
     POST: (req) => import("@/app/api/mcp-servers/route").then(route => route.POST(req)),
   } },
+  { path: "/model-info", handlers: {
+    GET: () => import("@/app/api/model-info/route").then(route => route.GET()),
+  } },
   { path: "/notifications", handlers: {
     GET: () => import("@/app/api/notifications/route").then(route => route.GET()),
     POST: (req) => import("@/app/api/notifications/route").then(route => route.POST(req)),

@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Brain, Check, ChevronLeft, ChevronRight, Paperclip, Plug, SlidersHorizontal, Telescope, X } from "lucide-react";
+import { ToolsIcon } from "./icons/ToolsIcon";
+import { useMenuKeys } from "./useMenuKeys";
+import { Brain, Check, ChevronLeft, ChevronRight, Paperclip, Plug, Telescope, X } from "lucide-react";
 import { useMode, type DeepMode } from "./ModeProvider";
 import { cn } from "@/lib/utils";
 import type { ModelToolCheck } from "@/types";
@@ -45,7 +47,11 @@ export function ComposerToolsButton({ disabled, onAttach }: { disabled?: boolean
   const [servers, setServers] = useState<Server[] | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const activeDeep = mode === "agent" ? deepMode : "off";
+  const back = useCallback(() => setPanel("main"), []);
+  useMenuKeys(menuRef, open, panel, panel === "main" ? undefined : back);
 
   // Whether the model reasons on its own decides what Deep thinking does,
   // so the menu says which it will be. Checked once, when first opened.
@@ -74,7 +80,10 @@ export function ComposerToolsButton({ disabled, onAttach }: { disabled?: boolean
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (panel !== "main") setPanel("main");
-      else setOpen(false);
+      else {
+        setOpen(false);
+        buttonRef.current?.focus();
+      }
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKey);
@@ -118,6 +127,7 @@ export function ComposerToolsButton({ disabled, onAttach }: { disabled?: boolean
   return (
     <div ref={rootRef} className="relative shrink-0">
       <button
+        ref={buttonRef}
         type="button"
         onClick={toggle}
         disabled={disabled}
@@ -133,7 +143,7 @@ export function ComposerToolsButton({ disabled, onAttach }: { disabled?: boolean
           "disabled:opacity-40 disabled:cursor-not-allowed"
         )}
       >
-        <SlidersHorizontal size={15} />
+        <ToolsIcon size={16} />
         {activeDeep !== "off" && (
           <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-brass-300 ring-2 ring-ink-800" aria-hidden />
         )}
@@ -141,7 +151,9 @@ export function ComposerToolsButton({ disabled, onAttach }: { disabled?: boolean
 
       {open && (
         <div
+          ref={menuRef}
           role="menu"
+          aria-label="Tools"
           className="absolute bottom-full left-0 mb-2 w-[min(18rem,calc(100vw-2rem))] rounded-xl border border-ink-600 bg-ink-850 p-1.5 shadow-xl z-30 animate-rise"
         >
           {panel === "main" && (
@@ -292,6 +304,7 @@ function SubmenuHeader({ title, onBack }: { title: string; onBack: () => void })
   return (
     <button
       type="button"
+      data-menu-back
       onClick={onBack}
       className="w-full flex items-center gap-1.5 px-1.5 pt-1 pb-2 mb-1 border-b border-ink-600 text-xs text-paper-400 hover:text-paper-200 transition-colors"
     >

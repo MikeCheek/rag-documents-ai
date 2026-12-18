@@ -13,7 +13,7 @@ refreshing, the back button and links all work.
   next questions until you clear it, and reopening the chat restores the
   last one used. The question bubble shows
   which documents it was limited to.
-- The **Tools** button (sliders icon, bottom left) opens a menu:
+- The **Tools** button (wrench and screwdriver, bottom left) opens a menu:
   - **Add files or photos**: attach pictures, documents, text or code to
     the question (see [Files in a question](#files-in-a-question) and
     [Images in a question](#images-in-a-question)). Dragging files onto the
@@ -23,11 +23,17 @@ refreshing, the back button and links all work.
     on, a dot marks the button and a tag next to "Search in" says so.
   - **Connectors ›**: turn your MCP servers on or off for Agent mode,
     without opening Settings.
+
+  The menus work from the keyboard: ↑/↓ move between items, → opens a
+  submenu, ← or Escape goes back, and Escape again closes the menu.
 - The **model chip** (bottom right, next to the microphone) shows the
   model that answers, with a chip icon for the local model and a cloud for
   OpenRouter. Click it to switch between the two, or open **Other
-  OpenRouter models ›** to pick any free OpenRouter model; a wrench marks
-  the models that can call tools, which Agent mode needs. The choice
+  OpenRouter models ›** to pick any free OpenRouter model. Each model shows
+  its context window (how much text it can take at once, such as *12.8K*
+  for the local model), and a wrench marks the models that can call tools,
+  which Agent mode needs. In Agent mode, a model that can't call tools gets
+  a red warning on the chip and in the menu. The choice
   applies to the whole app, like **Method → General**.
 - The **microphone** dictates with Whisper, a speech-recognition model
   that runs in your browser, offline. Pick its size and language under
@@ -68,16 +74,25 @@ prompt box, or by pasting them. Up to five files per question:
 - **What works**: PDF, Word (DOCX), Excel (XLSX), and text files: TXT,
   Markdown, CSV, JSON, YAML, logs, and code (Python, JavaScript,
   TypeScript, Java, C/C++, Go, Rust, SQL, shell scripts and more).
-- **How**: each file's text is read as soon as you attach it; its chip
-  shows the size and characters, and the send button waits until every
-  file is read. The text is sent after your question, so you can ask
+- **How**: each file is uploaded and read as soon as you attach it; its
+  chip shows the size and characters, and the send button waits until
+  every file is read. The text is sent after your question, so you can ask
   "what does this script do?" or "compare these two files".
 - **Size**: the attached text gets about a third of the model's context
   window, about 15,000 characters with the local model. A small file is
-  sent whole; larger ones share what's left, and a file that didn't fit is
-  sent from its start and marked **cut** on the question.
-- **Later questions** in the chat still have the files: they're saved with
-  the question, like the rest of the conversation.
+  sent whole; larger ones share what's left. A file that doesn't fit is
+  marked **cut** on the question, and the model gets its start plus the
+  passages most related to your question, each marked with where it comes
+  from ("from character 48,200"). So a question about the middle of a long
+  report still finds the right part.
+- **In Agent mode** the agent can also:
+  - run Python on the **whole original file** (`run_python` loads it as
+    `data/<name>`), so "plot this CSV" or "sum column B of this workbook"
+    uses every row, not just the part that fit;
+  - search the parts it hasn't seen with **search_attached_files**.
+- **Later questions** in the chat still have the files. They're kept with
+  the chat and deleted with it; a file you attach but never send is
+  deleted after a day.
 - **Add to Shelf**, on a file's chip, also uploads it to the Shelf, where
   it's split, embedded and summarized in the background and becomes
   searchable from any chat. The question then shows a **Shelf** link to it.
@@ -147,9 +162,10 @@ Answers cite passages as `[1]`, `[2]`… Click a number to open the
 - **Passages**: every cited passage as a card, with its page (for PDFs),
   its text and a relevance bar. **Show in document** jumps back to the
   Document tab at that passage.
-- **PDF**, for PDFs: the original file, opened at the passage's page. The
-  PDF view can't highlight text, so the passage is marked in the Document
-  tab only.
+- **PDF**, for PDFs: the cited pages as they look in the file, with the
+  passage's words highlighted on the page (from the passage's first word
+  to its last, up to three pages). **Whole PDF** opens the file in a new
+  tab. A scanned page has no text to match, so it shows unmarked.
 
 On a wide screen, drag the panel's left edge (or focus it and use the
 arrow keys) to make it wider or narrower; the width is remembered. On a

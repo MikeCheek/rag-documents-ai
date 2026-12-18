@@ -2,15 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import { markActivity } from "@/lib/activity";
 import { extractText, isSupportedFile } from "@/lib/rag/extract-text";
 import { MAX_UPLOAD_BYTES } from "@/lib/rag/add-upload";
+import { storeAttachment } from "@/lib/rag/attachments";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 /**
- * Reads the text of a file attached to a chat question: multipart `file`
- * -> { name, mimeType, text, chars, pages }. Nothing is stored here; the
- * text travels with the question (lib/rag/attachments.ts). A scanned PDF
+ * Reads and keeps a file attached to a chat question: multipart `file`
+ * -> { id, name, mimeType, chars, pages }. The question sends the id
+ * (lib/rag/attachments.ts); a file never sent is deleted after a day.
+ * The text isn't returned: the browser doesn't need it. A scanned PDF
  * has no text to read: add it to the Shelf, which runs OCR.
  */
 export async function POST(req: NextRequest) {
@@ -34,14 +36,16 @@ export async function POST(req: NextRequest) {
     );
   }
   try {
-    const { text, pages } = await extractText(Buffer.from(await file.arrayBuffer()), file.name, file.type);
+    const data = Buffer.from(await file.arrayBuffer());
+    const { text, pages } = await extractText(data, file.name, file.type);
     if (!text.trim()) {
       return NextResponse.json(
         { error: `No text was found in "${file.name}". If it's a scan, add it to the Shelf instead: the Shelf reads scans.` },
         { status: 422 }
       );
     }
-    return NextResponse.json({ name: file.name, mimeType: file.type, text, chars: text.length, pages: pages?.length ?? null });
+    const id = await storeAttachment({ name: file.name, mimeType: file.type, data, text });
+    return NextResponse.json({ id, name: file.name, mimeType: file.type, chars: text.length, pages: pages?.length ?? null });
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : "The file couldn't be read." }, { status: 422 });
   }

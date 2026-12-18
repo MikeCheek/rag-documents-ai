@@ -1,3 +1,4 @@
+import { publicFiles } from "@/lib/rag/attachments";
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq, asc } from "drizzle-orm";
 import { getDb, chatMessagesTable } from "@/db";
@@ -19,6 +20,9 @@ function toStored(row: typeof chatMessagesTable.$inferSelect): StoredChatMessage
     apiCallCount: row.apiCallCount,
     durationMs: row.durationMs,
     editGroupId: row.editGroupId,
+    attachment: row.attachment,
+    // Attached files without their text: the chat shows their names.
+    files: publicFiles(row.files),
     createdAt: row.createdAt.toISOString(),
   };
 }

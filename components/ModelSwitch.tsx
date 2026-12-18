@@ -2,15 +2,28 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Cpu, Loader2, Search, Wrench } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Cpu, Loader2, Search, Wrench } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useMenuKeys } from "./useMenuKeys";
+import { useMode } from "./ModeProvider";
 
 type ModelState = {
   openrouterModel: string;
   localLlm: { model: string } | null;
   localLlmSaved: { model: string } | null;
 };
-type FreeModel = { id: string; name: string; supportsTools: boolean };
+type FreeModel = { id: string; name: string; supportsTools: boolean; contextTokens?: number | null };
+type ModelInfo = {
+  local: { model: string; contextTokens: number | null } | null;
+  openrouter: { model: string; contextTokens: number | null; supportsTools: boolean | null };
+};
+
+/** 12800 -> "12.8K", 131072 -> "131K", 1000000 -> "1M". */
+export function formatTokens(tokens: number): string {
+  if (tokens >= 1_000_000) return `${+(tokens / 1_000_000).toFixed(1)}M`;
+  if (tokens >= 100_000) return `${Math.round(tokens / 1000)}K`;
+  return `${+(tokens / 1000).toFixed(1)}K`;
+}
 
 /** Other parts of the page (the tool-calling warning) can listen for this. */
 export const MODEL_CHANGED_EVENT = "reading-room:model-changed";
@@ -36,7 +49,13 @@ export function ModelSwitch({ disabled }: { disabled?: boolean }) {
   const [models, setModels] = useState<FreeModel[] | null>(null);
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [info, setInfo] = useState<ModelInfo | null>(null);
+  const { mode } = useMode();
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const back = useCallback(() => setPanel("main"), []);
+  useMenuKeys(menuRef, open, panel, panel === "main" ? undefined : back);
 
   const load = useCallback(() => {
     fetch("/api/settings")
@@ -66,7 +85,10 @@ export function ModelSwitch({ disabled }: { disabled?: boolean }) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (panel !== "main") setPanel("main");
-      else setOpen(false);
+      else {
+        setOpen(false);
+        buttonRef.current?.focus();
+      }
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKey);
@@ -75,6 +97,17 @@ export function ModelSwitch({ disabled }: { disabled?: boolean }) {
       document.removeEventListener("keydown", onKey);
     };
   }, [open, panel]);
+
+  // Context sizes and tool support, read when the menu opens (and when the
+  // model changes, for the Agent-mode warning on the chip).
+  const modelKey = state ? `${state.openrouterModel}|${state.localLlm?.model ?? ""}` : "";
+  useEffect(() => {
+    if (!modelKey) return;
+    fetch("/api/model-info")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: ModelInfo | null) => json?.openrouter && setInfo(json))
+      .catch(() => {});
+  }, [modelKey, open]);
 
   // OpenRouter's free models, loaded the first time that submenu opens.
   useEffect(() => {
@@ -97,6 +130,13 @@ export function ModelSwitch({ disabled }: { disabled?: boolean }) {
   const local = !!state.localLlm;
   const localName = state.localLlm?.model ?? state.localLlmSaved?.model;
   const current = local ? shortModel(localName ?? "") : shortModel(state.openrouterModel);
+  // Agent mode needs a model that calls tools; OpenRouter says which do.
+  const noTools =
+    mode === "agent" && !local && info?.openrouter.model === state.openrouterModel && info.openrouter.supportsTools === false;
+  const contextOf = (useLocal: boolean) => {
+    const tokens = useLocal ? info?.local?.contextTokens : info?.openrouter.model === state.openrouterModel ? info.openrouter.contextTokens : null;
+    return tokens ? `${formatTokens(tokens)} context` : null;
+  };
 
   async function apply(patch: { useLocalLlm: boolean; openrouterModel?: string }) {
     if (!state || saving) return;
@@ -153,6 +193,9 @@ export function ModelSwitch({ disabled }: { disabled?: boolean }) {
                 ? "On this computer: private and free, slower"
                 : "OpenRouter, free cloud model: faster, with a daily limit"}
           </span>
+          {!unavailable && contextOf(useLocal) && (
+            <span className="block mt-0.5 text-[10px] font-mono text-paper-400/80">{contextOf(useLocal)}</span>
+          )}
         </span>
         <span className="w-4 shrink-0 mt-0.5">{active && <Check size={15} className="text-brass-300" />}</span>
       </button>
@@ -162,6 +205,7 @@ export function ModelSwitch({ disabled }: { disabled?: boolean }) {
   return (
     <div ref={rootRef} className="relative min-w-0">
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => {
           setOpen((o) => !o);
@@ -171,7 +215,11 @@ export function ModelSwitch({ disabled }: { disabled?: boolean }) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Model: ${current}. Change model`}
-        title={local ? `Local model: ${localName}` : `OpenRouter: ${state.openrouterModel}`}
+        title={
+          noTools
+            ? `${state.openrouterModel} can't call tools, so Agent mode won't work well. Pick another model.`
+            : local ? `Local model: ${localName}` : `OpenRouter: ${state.openrouterModel}`
+        }
         className={cn(
           "flex items-center gap-1.5 h-8 rounded-full px-2.5 text-xs transition-colors min-w-0 max-w-[180px] sm:max-w-[220px]",
           open ? "bg-ink-700 text-paper-100" : "text-paper-300 hover:bg-ink-700 hover:text-paper-100",
@@ -186,6 +234,7 @@ export function ModelSwitch({ disabled }: { disabled?: boolean }) {
           <Cloud size={12} className="text-brass-300 shrink-0" />
         )}
         <span className="truncate">{current}</span>
+        {noTools && <AlertTriangle size={12} className="text-rust-400 shrink-0" aria-label="Can't call tools" />}
         <ChevronDown size={12} className={cn("shrink-0 text-paper-400 transition-transform", open && "rotate-180")} />
       </button>
       {error && !open && (
@@ -196,12 +245,20 @@ export function ModelSwitch({ disabled }: { disabled?: boolean }) {
 
       {open && (
         <div
+          ref={menuRef}
           role="menu"
+          aria-label="Answering model"
           className="absolute bottom-full right-0 mb-2 w-[min(19rem,calc(100vw-2rem))] rounded-xl border border-ink-600 bg-ink-850 p-1.5 shadow-xl z-30 animate-rise"
         >
           {panel === "main" ? (
             <>
               <p className="px-2.5 pt-1 pb-1.5 text-[11px] uppercase tracking-wide text-paper-400">Answering model</p>
+              {noTools && (
+                <p role="status" className="mx-1 mb-1 flex items-start gap-1.5 rounded-lg border border-rust-500/40 bg-rust-500/10 px-2 py-1.5 text-[11px] text-rust-300 leading-snug">
+                  <AlertTriangle size={12} className="mt-px shrink-0" />
+                  This model can&apos;t call tools, so Agent mode won&apos;t work well. Pick the local model or one marked with a wrench.
+                </p>
+              )}
               {option(true)}
               {option(false)}
               <div className="my-1 border-t border-ink-600" />
@@ -226,6 +283,7 @@ export function ModelSwitch({ disabled }: { disabled?: boolean }) {
             <>
               <button
                 type="button"
+                data-menu-back
                 onClick={() => setPanel("main")}
                 className="w-full flex items-center gap-1.5 px-1.5 pt-1 pb-2 mb-1 border-b border-ink-600 text-xs text-paper-400 hover:text-paper-200 transition-colors"
               >
@@ -263,13 +321,17 @@ export function ModelSwitch({ disabled }: { disabled?: boolean }) {
                         onClick={() => apply({ useLocalLlm: false, openrouterModel: m.id })}
                         className={cn(
                           "w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors",
-                          active ? "bg-ink-700" : "hover:bg-ink-700/70"
+                          active ? "bg-ink-700" : "hover:bg-ink-700/70",
+                          mode === "agent" && !m.supportsTools && "opacity-60"
                         )}
                         title={m.supportsTools ? `${m.id}: can call tools (Agent mode)` : `${m.id}: can't call tools, so Agent mode won't work well`}
                       >
                         <span className="flex-1 min-w-0">
                           <span className="block text-xs text-paper-200 truncate">{m.name.replace(/\s*\(free\)$/i, "")}</span>
-                          <span className="block text-[10px] font-mono text-paper-400 truncate">{m.id}</span>
+                          <span className="block text-[10px] font-mono text-paper-400 truncate">
+                            {m.id}
+                            {m.contextTokens ? ` · ${formatTokens(m.contextTokens)}` : ""}
+                          </span>
                         </span>
                         {m.supportsTools && <Wrench size={11} className="text-teal-400 shrink-0" aria-label="Calls tools" />}
                         <span className="w-4 shrink-0">{active && <Check size={14} className="text-brass-300" />}</span>
