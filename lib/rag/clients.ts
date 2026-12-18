@@ -11,8 +11,9 @@ type LlmSettings = Pick<AppSettings, "localLlm" | "openrouterModel">;
 
 // Every request to the local model goes through one queue, one at a time
 // (lib/rag/local-queue.ts): parallel requests share the server's KV cache
-// and can push each other out of it.
-const localFetch: typeof fetch = serializedLocalFetch((input, init) => fetch(input, { ...init, redirect: "error" }));
+// and can push each other out of it. It also checks that the server answers
+// before sending, so a stopped or stuck server fails in seconds.
+const localFetch: typeof fetch = serializedLocalFetch((input, init) => fetch(input, { ...init, redirect: "error" }), { healthCheck: true });
 
 export function getLlmClient(settings: LlmSettings) {
   return settings.localLlm ? getLocalLlmClient(settings.localLlm) : getOpenRouter();

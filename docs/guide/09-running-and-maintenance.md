@@ -113,7 +113,7 @@ the password stored as `LANGFUSE_INIT_USER_PASSWORD` in `langfuse/.env`.
 Traces are in the **Reading Room** project.
 
 **What's traced:** Agent mode, through the AI SDK (`lib/tracing.ts`): one
-trace per turn, named "agent", "agent: deep thinking" or "agent: deep
+trace per turn, linked from the answer (**Trace**, next to its time), named "agent", "agent: deep thinking" or "agent: deep
 research", grouped by chat (the trace's session is the chat's id) and
 tagged with the model. The translation and the Deep thinking review are
 steps inside it. RAG answers, summaries and follow-up questions use a
@@ -127,9 +127,15 @@ app; to remove Langfuse and its data:
 `docker compose -f langfuse/docker-compose.yml down -v`.
 
 **Resources:** Langfuse is six containers (web, worker, PostgreSQL,
-ClickHouse, Redis, MinIO) and uses about 2 to 3 GB of memory. Stop it
-when you don't need it: `docker compose -f langfuse/docker-compose.yml stop`.
-The app keeps working while it's stopped; traces are dropped.
+ClickHouse, Redis, MinIO). Each has a memory cap in
+`langfuse/docker-compose.yml`, about 3.6 GB in all and usually 1.5 to 2 GB
+in use, so it can't push the local model or the app's database out of
+Docker's memory. On a Docker VM with 10 GB or less, run it only while you
+read traces: `docker compose -f langfuse/docker-compose.yml stop`. The app
+keeps working while it's stopped; traces are dropped.
+
+Links on answers point to `http://localhost:3100`; set `LANGFUSE_PUBLIC_URL`
+in `.env.local` if you open Langfuse at another address.
 
 ## Using it from a phone
 
@@ -218,6 +224,16 @@ For a lasting fix, start the model with a larger context (12K or more).
 The app sends one request at a time and retries this error once. If it
 still appears, another program may be using the same model server at the
 same time.
+
+**"The local model server … didn't answer within 8 s".**
+The server is running but stuck, often because Docker ran out of memory
+and the model was pushed out (`docker stats` shows the model container
+using far less memory than usual, at full CPU). Restart Local AI Lab. If
+it keeps happening, stop Langfuse while you don't need it, or give Docker
+more memory (Docker Desktop → Settings → Resources, or `memory=` in
+`.wslconfig` on WSL 2). Running out of memory can also make PostgreSQL
+restart its connections ("terminating connection because of crash of
+another server process").
 
 **Web search doesn't work, or the agent never searches the web.**
 SearXNG isn't set or isn't running. Set its address under **Method →

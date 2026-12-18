@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { localQueueLength, serializedLocalFetch } from "@/lib/rag/local-queue";
+import { localQueueLength, modelsUrl, resetLocalHealth, serializedLocalFetch } from "@/lib/rag/local-queue";
 
 const SSE = { "content-type": "text/event-stream" };
 const enc = new TextEncoder();
@@ -127,5 +127,85 @@ describe("serializedLocalFetch", () => {
     const base = (async () => { throw new Error("connection refused"); }) as typeof fetch;
     await expect(serializedLocalFetch(base)("x", { body: "{}" })).rejects.toThrow("connection refused");
     expect(localQueueLength()).toBe(0);
+  });
+});
+
+describe("health check", () => {
+  const CHAT = "http://host.docker.internal:3500/v1/chat/completions";
+
+  it("finds the models route next to the request", () => {
+    expect(modelsUrl(CHAT)).toBe("http://host.docker.internal:3500/v1/models");
+    expect(modelsUrl("http://localhost:8080/v1/embeddings")).toBe("http://localhost:8080/v1/models");
+    expect(modelsUrl("http://localhost:8080/other")).toBeNull();
+    expect(modelsUrl("not a url")).toBeNull();
+  });
+
+  it("checks once, then trusts the answer for a while", async () => {
+    resetLocalHealth();
+    const urls: string[] = [];
+    const base = (async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return new Response("{}", { headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    const f = serializedLocalFetch(base, { healthCheck: true });
+    await (await f(CHAT, { body: "{}" })).text();
+    await (await f(CHAT, { body: "{}" })).text();
+    expect(urls).toEqual([
+      "http://host.docker.internal:3500/v1/models",
+      CHAT,
+      CHAT,
+    ]);
+  });
+
+  it("answers 'not responding' within the time limit and frees the lock", async () => {
+    resetLocalHealth();
+    let sent = 0;
+    const base = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/models")) {
+        // A stuck server: never answers, until the check gives up.
+        return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+      }
+      sent++;
+      return new Response("{}");
+    }) as typeof fetch;
+    const f = serializedLocalFetch(base, { healthCheck: true, healthTimeoutMs: 50 });
+    const res = await f(CHAT, { body: "{}" });
+    expect(res.status).toBe(503);
+    expect((await res.json()).error.message).toMatch(/didn't answer within/);
+    expect(sent).toBe(0);
+    expect(localQueueLength()).toBe(0);
+  });
+
+  it("says when the server is still loading the model", async () => {
+    resetLocalHealth();
+    const base = (async () => new Response("Loading model", { status: 503 })) as typeof fetch;
+    const res = await serializedLocalFetch(base, { healthCheck: true })(CHAT, { body: "{}" });
+    expect((await res.json()).error.message).toMatch(/still loading the model/);
+  });
+
+  it("lets the request start a model that was stopped while idle (Local AI Lab's 409)", async () => {
+    resetLocalHealth();
+    const urls: string[] = [];
+    const base = (async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return String(input).endsWith("/models")
+        ? new Response('{"error":"Start the language model first"}', { status: 409 })
+        : new Response("{}");
+    }) as typeof fetch;
+    const f = serializedLocalFetch(base, { healthCheck: true });
+    const first = await f(CHAT, { body: "{}" });
+    expect(first.status).toBe(200);
+    await first.text();
+    await (await f(CHAT, { body: "{}" })).text();
+    // Checked again next time: a 409 isn't trusted for later.
+    expect(urls.filter((u) => u.endsWith("/models"))).toHaveLength(2);
+  });
+
+  it("reports a server that can't be reached", async () => {
+    resetLocalHealth();
+    const base = (async () => { throw new TypeError("fetch failed"); }) as typeof fetch;
+    const res = await serializedLocalFetch(base, { healthCheck: true })(CHAT, { body: "{}" });
+    expect(res.status).toBe(503);
+    expect((await res.json()).error.message).toMatch(/couldn't be reached/);
   });
 });

@@ -15,11 +15,23 @@
 // The same wrapper retries once when the server reports that error before
 // sending any output: a request from outside the app (another program on
 // the same server) can still take the room.
+//
+// Before a request is sent, a quick health check (GET …/models, answered by
+// the model server itself) confirms the server is there. A server that is
+// down, restarting or stuck otherwise shows up only as a timeout minutes
+// later; with the check the caller gets "not responding" within seconds.
+// A passing check is trusted for a short while, so busy chats don't pay
+// for it on every request.
 
 /** Longest a single request may hold the lock, so a body nobody reads can't block the rest. */
 const MAX_HOLD_MS = 10 * 60_000;
 /** Pause before the one retry, so whatever filled the cache can finish. */
 const RETRY_DELAY_MS = 1_500;
+
+/** How long the health check may take. */
+const HEALTH_TIMEOUT_MS = 8_000;
+/** How long a passing health check is trusted. */
+const HEALTH_TTL_MS = 20_000;
 
 const CONTEXT_EXCEEDED = /context size has been exceeded|exceed_context_size|exceeds? the available context size/i;
 
@@ -174,7 +186,76 @@ function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
   });
 }
 
-export type LocalQueueOptions = { retryDelayMs?: number };
+/** The OpenAI-compatible models route next to a request's URL (…/v1/chat/completions → …/v1/models). */
+export function modelsUrl(input: RequestInfo | URL): string | null {
+  const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  try {
+    const url = new URL(raw);
+    const at = url.pathname.search(/\/(?:chat\/completions|completions|embeddings|responses)\/?$/);
+    if (at === -1) return null;
+    url.pathname = `${url.pathname.slice(0, at)}/models`;
+    url.search = "";
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+type Health = { checkedAt: number; url: string };
+const HEALTH_KEY = Symbol.for("reading-room.local-llm-health");
+const healthState: { last: Health | null } = ((globalThis as Record<symbol, unknown>)[HEALTH_KEY] as { last: Health | null } | undefined)
+  ?? ((globalThis as Record<symbol, unknown>)[HEALTH_KEY] = { last: null });
+
+/** Forgets the last passing health check (for tests). */
+export function resetLocalHealth() {
+  healthState.last = null;
+}
+
+function unavailable(message: string): Response {
+  console.warn(`Local model: ${message}`);
+  return new Response(JSON.stringify({ error: { code: 503, message, type: "local_model_unavailable" } }), {
+    status: 503,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+/** Null when the server answered its health check, otherwise the response to give the caller. */
+async function checkHealth(base: typeof fetch, input: RequestInfo | URL, signal: AbortSignal | null | undefined, timeoutMs: number): Promise<Response | null> {
+  const url = modelsUrl(input);
+  if (!url) return null;
+  const last = healthState.last;
+  if (last && last.url === url && Date.now() - last.checkedAt < HEALTH_TTL_MS) return null;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const where = new URL(url).host;
+  try {
+    const res = await base(url, { method: "GET", signal: combined });
+    await res.body?.cancel().catch(() => {});
+    if (res.ok) {
+      healthState.last = { checkedAt: Date.now(), url };
+      return null;
+    }
+    // Local AI Lab stops an idle model and starts it again on the next
+    // request that sends something; a GET like this one never starts it and
+    // gets 409 "Start the language model first". The server answered, so
+    // the request goes ahead (and starts the model), without trusting the
+    // check for later.
+    if (res.status === 409) return null;
+    if (res.status === 503) return unavailable(`The local model server at ${where} is still loading the model. Try again in a minute.`);
+    return unavailable(`The local model server at ${where} answered its health check with HTTP ${res.status}. Check that Local AI Lab is running and has a model loaded.`);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    const reason = timeout.aborted ? `didn't answer within ${Math.round(timeoutMs / 1000)} s` : "couldn't be reached";
+    return unavailable(`The local model server at ${where} ${reason}. Check that Local AI Lab is running, or restart it.`);
+  }
+}
+
+export type LocalQueueOptions = {
+  retryDelayMs?: number;
+  /** Check the server is answering before each request (cached briefly). Off unless asked for. */
+  healthCheck?: boolean;
+  healthTimeoutMs?: number;
+};
 
 /**
  * Wraps a fetch so local model requests run one at a time, and a reply
@@ -188,6 +269,14 @@ export function serializedLocalFetch(base: typeof fetch, options: LocalQueueOpti
     // Only a request body that can be sent again (the SDKs send JSON strings).
     const canRetry = init?.body == null || typeof init.body === "string";
     try {
+      if (options.healthCheck) {
+        const down = await checkHealth(base, input, signal, options.healthTimeoutMs ?? HEALTH_TIMEOUT_MS);
+        if (down) {
+          healthState.last = null;
+          release();
+          return down;
+        }
+      }
       for (let attempt = 0; ; attempt++) {
         const last = attempt > 0 || !canRetry;
         const res = await base(input, init);

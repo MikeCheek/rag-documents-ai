@@ -73,6 +73,14 @@ window, so it sends local requests one after another:
   for example because another program was using the same server, the app
   waits a moment and sends the request once more. An error after output
   has started is shown as it is.
+- **A health check comes first.** Before a request is sent, the app asks
+  the server for its model list (`/v1/models`, which the model server
+  answers itself). If it doesn't answer within 8 seconds, the request fails
+  at once with "The local model server … didn't answer", instead of a
+  timeout minutes later; "still loading the model" if it's starting up. A
+  passing check is trusted for 20 seconds. Local AI Lab's answer for a
+  model it stopped while idle ("Start the language model first") counts as
+  a pass: the request itself starts the model again.
 - **Image descriptions aren't queued**: Local AI Lab runs its vision model
   as a separate engine, so they can't push chat requests out of the cache.
 

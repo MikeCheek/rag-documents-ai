@@ -7,6 +7,11 @@
 # gateway, which tracing doesn't use. Everything listens on this computer
 # only (127.0.0.1).
 #
+# Memory: each service is capped (about 3.6 GB in all, usually 1.5-2 GB in
+# use) so Langfuse can't push the local model or the app's database out of
+# Docker's memory. Stop it when you aren't reading traces:
+#   docker compose -f langfuse/docker-compose.yml stop
+#
 # First run: `npm run langfuse:setup` writes the passwords to langfuse/.env
 # and the app's keys to .env.local. Then:
 #   docker compose -f langfuse/docker-compose.yml up -d
@@ -60,6 +65,7 @@ services:
   langfuse-worker:
     image: docker.langfuse.com/langfuse/langfuse-worker:${LANGFUSE_IMAGE_TAG:-4}
     restart: unless-stopped
+    mem_limit: 768m
     depends_on: *langfuse-depends
     environment:
       <<: *langfuse-env
@@ -67,6 +73,7 @@ services:
   langfuse-web:
     image: docker.langfuse.com/langfuse/langfuse:${LANGFUSE_IMAGE_TAG:-4}
     restart: unless-stopped
+    mem_limit: 1g
     depends_on: *langfuse-depends
     ports:
       - "127.0.0.1:3100:3000"
@@ -93,6 +100,8 @@ services:
   clickhouse:
     image: docker.io/clickhouse/clickhouse-server:26.3.62.3
     restart: unless-stopped
+    # ClickHouse sizes its caches from this limit, so it stays inside it.
+    mem_limit: 1200m
     user: "101:101"
     environment:
       CLICKHOUSE_DB: default
@@ -111,6 +120,7 @@ services:
   minio:
     image: cgr.dev/chainguard/minio
     restart: unless-stopped
+    mem_limit: 256m
     entrypoint: sh
     # Creates the 'langfuse' bucket before starting.
     command: -c 'mkdir -p /data/langfuse && minio server --address ":9000" --console-address ":9001" /data'
@@ -131,6 +141,7 @@ services:
   redis:
     image: docker.io/redis:7
     restart: unless-stopped
+    mem_limit: 128m
     command: >
       --requirepass ${REDIS_AUTH:?run npm run langfuse:setup}
       --maxmemory-policy noeviction
@@ -145,6 +156,7 @@ services:
   postgres:
     image: docker.io/postgres:17
     restart: unless-stopped
+    mem_limit: 256m
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 3s

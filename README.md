@@ -619,8 +619,14 @@ Ledger shows exact counts.
 ```bash
 npm test             # unit tests
 npm run typecheck
+npm run lint         # ESLint (Next.js rules)
 DATABASE_URL=postgresql://... npm run db:setup # initialize a dedicated test database
 TEST_DATABASE_URL=postgresql://... npm test   # also run the database integration tests
+# With the Docker database: a separate rag_test database, removed afterwards
+#   docker compose exec -T db psql -U rag -d rag -c "CREATE DATABASE rag_test"
+#   DATABASE_URL=postgresql://rag:rag@127.0.0.1:5433/rag_test npm run db:setup
+#   TEST_DATABASE_URL=postgresql://rag:rag@127.0.0.1:5433/rag_test npm test
+#   docker compose exec -T db psql -U rag -d rag -c "DROP DATABASE rag_test"
 npm run eval:generate   # writes eval/questions.json from your own documents (LLM)
 npm run eval            # retrieval quality: hit@1, hit@5, MRR for each settings combination
 npm run eval -- --check # also: does the retrieval check pass answerable questions and flag the rest?
