@@ -120,9 +120,83 @@ export function findFocusSegment(
     if (at >= 0) {
       let i = starts.length - 1;
       while (i > 0 && starts[i] > at) i--;
+      // The words can run across a boundary (a passage's middle may be the
+      // sentences it shares with the one before): when the cited passage
+      // number is one of the segments they touch, that one is meant.
+      for (let j = i; j < segments.length && starts[j] < at + probe.length; j++) {
+        if (segments[j].chunkIndex === chunkIndex) return chunkIndex;
+      }
       return segments[i].chunkIndex;
     }
   }
   if (chunkIndex === null) return null;
   return [...segments].reverse().find((s) => s.chunkIndex <= chunkIndex)?.chunkIndex ?? null;
+}
+
+/** A highlighted stretch of one segment's text: [start, end) character offsets. */
+export type PassageRange = { chunkIndex: number; start: number; end: number };
+
+/**
+ * Where a cited passage sits in the rebuilt text, for highlighting it.
+ * A stored passage begins with the sentences it repeats from the one
+ * before, which the reader shows at the end of the previous segment: that
+ * tail is part of the passage too. `focus` is the segment findFocusSegment
+ * chose. The match tolerates the reader's display changes (rejoined
+ * hyphenated words, spacing); when the passage's start can't be found,
+ * the whole focus segment is highlighted.
+ */
+export function passageRanges(
+  segments: Pick<TextSegment, "chunkIndex" | "text">[],
+  focus: number | null,
+  passage: string
+): PassageRange[] {
+  const at = segments.findIndex((s) => s.chunkIndex === focus);
+  if (at < 0) return [];
+  const ranges: PassageRange[] = [{ chunkIndex: segments[at].chunkIndex, start: 0, end: segments[at].text.length }];
+  const prev = segments[at - 1];
+  const whole = normalize(passage);
+  if (!prev || whole.length < 12) return ranges;
+  // The longest end of the previous segment that the passage starts with,
+  // from a word start, found on a normalized copy that keeps a map back to
+  // the displayed text's offsets.
+  const { text: flat, offsets } = normalizeWithOffsets(prev.text);
+  for (let i = Math.max(0, flat.length - MAX_OVERLAP_CHARS); i < flat.length; i++) {
+    if (i > 0 && flat[i - 1] !== " ") continue;
+    const tail = flat.slice(i);
+    if (tail.length < 12) break;
+    if (whole.startsWith(tail)) {
+      ranges.unshift({ chunkIndex: prev.chunkIndex, start: offsets[i], end: prev.text.length });
+      break;
+    }
+  }
+  return ranges;
+}
+
+/** normalize(), plus each output character's offset in the input. */
+function normalizeWithOffsets(input: string): { text: string; offsets: number[] } {
+  let text = "";
+  const offsets: number[] = [];
+  let pendingSpace = false;
+  for (let i = 0; i < input.length; i++) {
+    const c = input[i];
+    if (c === "-") {
+      // "-" followed by spaces is dropped, as in normalize().
+      let j = i + 1;
+      while (j < input.length && /\s/.test(input[j])) j++;
+      i = j - 1;
+      continue;
+    }
+    if (/\s/.test(c)) {
+      pendingSpace = text.length > 0;
+      continue;
+    }
+    if (pendingSpace) {
+      text += " ";
+      offsets.push(i);
+      pendingSpace = false;
+    }
+    text += c.toLowerCase();
+    offsets.push(i);
+  }
+  return { text, offsets };
 }

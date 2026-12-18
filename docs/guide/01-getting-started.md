@@ -48,8 +48,9 @@ appears while background work (indexing, summaries) is running.
 2. Open **Chat** and type a question about the document. Press Enter to
    send (Shift+Enter for a new line).
 3. The answer streams in with numbered citations like `[1]`. Click one to
-   open the **Sources** panel at that passage, with its document, page and
-   relevance. **Read in document** opens the full document at that spot.
+   open the **Sources** panel beside the chat: the cited document, with
+   that passage highlighted. Other citation numbers at the top of the panel
+   move between passages.
 
 If you have several documents, **Search in** above the prompt box limits
 the question to some of them.

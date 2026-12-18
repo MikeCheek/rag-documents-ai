@@ -103,9 +103,23 @@ Without a Lab, the chat says the image can't be read until the reset.
 ## Citations and the Sources panel
 
 Answers cite passages as `[1]`, `[2]`… Click a number to open the
-**Sources** panel at that passage: its document, page (for PDFs), section
-when known, the passage text and a relevance bar. **Read in document**
-opens the reader scrolled to that passage, highlighted.
+**Sources** panel on the right, with the cited document beside the chat:
+
+- **Document**: the document's text with the passage highlighted and
+  scrolled into view, including the sentences it shares with the passage
+  before it. The numbers at the top move between the answer's citations;
+  those from the same document are outlined, so you can step through them
+  without reloading. **Reader** opens the full reader in a new tab.
+- **Passages**: every cited passage as a card, with its page (for PDFs),
+  its text and a relevance bar. **Show in document** jumps back to the
+  Document tab at that passage.
+- **PDF**, for PDFs: the original file, opened at the passage's page. The
+  PDF view can't highlight text, so the passage is marked in the Document
+  tab only.
+
+On a wide screen, drag the panel's left edge (or focus it and use the
+arrow keys) to make it wider or narrower; the width is remembered. On a
+phone the panel covers the chat, and the close button brings the chat back.
 
 Sources are listed in order of relevance, and the panel says how they were
 ranked: by Cohere, by a local model, by keyword overlap (BM25), or by

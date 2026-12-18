@@ -153,8 +153,9 @@ app, at `/shelf/<id>`.
 - On a phone, the summary and topics fold behind **Show summary** so the
   text starts on the first screen.
 
-From a chat answer, **Read in document** in the Sources panel opens the
-reader scrolled to the cited passage, highlighted. These links include a
+From a chat answer, the Sources panel shows the cited passage highlighted
+in its document beside the chat, and **Reader** there opens this reader
+scrolled to the passage, highlighted. These links include a
 few words of the passage, so they still find the right spot after a
 document has been re-split.
 

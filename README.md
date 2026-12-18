@@ -237,8 +237,8 @@ Click a document's icon to read it in the app, at `/shelf/<id>`:
   markers for PDFs. **Find in document** highlights every match.
 - **PDF view** and **Download** for files uploaded since originals were
   kept. Older documents open in the text view, with a note.
-- **Read in document** in the Sources panel opens the reader scrolled to
-  the cited passage, highlighted.
+- The Sources panel beside the chat shows the cited document with the
+  passage highlighted; **Reader** there opens the full reader at it.
 
 ### The Constellation: a map of meaning
 

@@ -26,7 +26,7 @@ import { toSpeakableText } from "@/lib/voice/speakable-text";
 import { useMode } from "./ModeProvider";
 import { AgentModelWarning } from "./AgentModelWarning";
 import { MessageBubble } from "./MessageBubble";
-import { SourcesDrawer } from "./SourcesDrawer";
+import { DocumentPanel } from "./DocumentPanel";
 import { VoiceInputButton } from "./VoiceInputButton";
 import { DailyExtractCard } from "./DailyExtract";
 import { ReviewCards } from "./ReviewCards";
@@ -826,10 +826,11 @@ export function ChatView({
       </div>
 
       {activeMessage?.sources && activeMessage.sources.length > 0 && (
-        <SourcesDrawer
+        <DocumentPanel
           sources={activeMessage.sources}
           rerankMethod={activeMessage.rerankMethod}
           activeIndex={activeCitation?.index ?? null}
+          onSelect={(index) => setActiveCitation((c) => (c ? { ...c, index } : c))}
           onClose={() => setActiveCitation(null)}
         />
       )}

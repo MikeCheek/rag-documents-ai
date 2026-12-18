@@ -143,3 +143,15 @@ describe("carryUsage after rejoining", () => {
     expect(carryUsage(old, ["Intro. The sampling schedule controls how noise is removed at each step of the process."])).toEqual([4]);
   });
 });
+
+describe("findFocusSegment across a boundary", () => {
+  it("prefers the cited passage when its words start in the segment before", () => {
+    const segs = [
+      { chunkIndex: 0, text: "The sensor sits on the I2C bus. Its address is 0x76 by default." },
+      { chunkIndex: 1, text: "Pull SDO high for 0x77 instead." },
+    ];
+    expect(findFocusSegment(segs, 1, "0x76 by default. Pull SDO high")).toBe(1);
+    // A stale number (the document was split again) still follows the words.
+    expect(findFocusSegment(segs, 7, "0x76 by default. Pull SDO high")).toBe(0);
+  });
+});
