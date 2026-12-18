@@ -169,11 +169,62 @@ export function schemaProblems(args: Record<string, unknown>, schema: Schema | u
   return problems;
 }
 
-/** Short exact values a model tends to guess: codes and IDs ("TUR", "LHR", "A12"). */
+/** Short exact values a model tends to guess: codes and IDs ("TUR", "LHR", "A12", "REG-9681"). */
 function codeLikeArguments(args: Record<string, unknown>): string[] {
   return Object.entries(args)
-    .filter(([, value]) => typeof value === "string" && /^[A-Z0-9]{2,6}$/.test(value) && /[A-Z]/.test(value))
+    .filter(([, value]) => typeof value === "string" && /^[A-Z0-9](?:[A-Z0-9-]{1,10}[A-Z0-9])?$/.test(value) && /[A-Z]/.test(value))
     .map(([name, value]) => `${name}: is "${value}" the right code?`);
+}
+
+const CODE_VALUE = /^[A-Z0-9]{2,6}$/;
+
+function parsed(text: string): unknown {
+  try {
+    let value: unknown = JSON.parse(text);
+    // MCP results often wrap the tool's JSON in a string: {"result": "{...}"}.
+    for (let i = 0; i < 2 && value && typeof value === "object" && typeof (value as any).result === "string"; i++) {
+      value = JSON.parse((value as any).result);
+    }
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * An argument that is an earlier lookup result's own ID, where that result
+ * also lists codes: Qwen3 8B passed resolve_geography's "REG-9681" (the
+ * Catania region) as search_flights' arrival instead of one of the airports
+ * next to it, ["CIY", "CTA"] (agent suite, December 18, 2026).
+ */
+export function idsUsedForCodes(
+  args: Record<string, unknown>,
+  earlier: readonly { tool: string; result: string }[]
+): { param: string; value: string; tool: string; field: string; codes: string[]; name?: string }[] {
+  const found: ReturnType<typeof idsUsedForCodes> = [];
+  for (const [param, value] of Object.entries(args)) {
+    if (typeof value !== "string" || CODE_VALUE.test(value)) continue;
+    for (const { tool, result } of earlier) {
+      const walk = (node: unknown): boolean => {
+        if (Array.isArray(node)) return node.some(walk);
+        if (!node || typeof node !== "object") return false;
+        const entries = Object.entries(node as Record<string, unknown>);
+        if (entries.some(([, v]) => v === value)) {
+          for (const [field, v] of entries) {
+            const codes = Array.isArray(v) ? v.filter((c): c is string => typeof c === "string" && CODE_VALUE.test(c)) : [];
+            if (codes.length && codes.length === (v as unknown[]).length) {
+              const name = (node as any).name;
+              found.push({ param, value, tool, field, codes, ...(typeof name === "string" && { name }) });
+              return true;
+            }
+          }
+        }
+        return entries.some(([, v]) => walk(v));
+      };
+      if (walk(parsed(result))) break;
+    }
+  }
+  return found;
 }
 
 export function diagnoseToolFailure(input: {
@@ -188,8 +239,19 @@ export function diagnoseToolFailure(input: {
   catalog?: string[];
   /** Descriptions of the failed tool and its siblings, by full name: to rank the lookup tools. */
   descriptions?: Record<string, string>;
+  /** Successful results from earlier in the turn, to spot an ID passed where its codes belong. */
+  earlierResults?: { tool: string; result: string }[];
 }): FailureDiagnosis {
   const { args, error } = input;
+  const idsForCodes = idsUsedForCodes(args, input.earlierResults ?? []);
+  if (idsForCodes.length) {
+    return {
+      cause: "arguments",
+      check: idsForCodes.map((m) =>
+        `${m.param}: "${m.value}" is the ID of ${m.name ? `"${m.name}"` : "a place"} from ${m.tool}; its "${m.field}" gives the codes: ${m.codes.join(", ")}`),
+      advice: "Call the tool again with one of those codes for each parameter listed (try each if there are several), not the ID. Don't ask the user to choose.",
+    };
+  }
   // A tool's name given as a value: seen with Qwen3 8B, which called
   // search_documents with documents: ["microchip__search_product_compliance_info"]
   // instead of loading that tool and calling it.

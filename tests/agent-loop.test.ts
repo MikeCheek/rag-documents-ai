@@ -158,6 +158,35 @@ describe("runAgentLoop", () => {
     expect(results.filter((r) => !r.success)[0].result).toContain("Step limit reached");
   });
 
+  it("asks once for the real call when the answer is a tool call written as text", async () => {
+    builtin.execute.mockResolvedValue({ success: true, result: "0.17 * 2340 = 397.8" });
+    model.current = new MockLanguageModelV4({
+      doStream: [
+        round(text("t1", '<tool_call> {"name": "calculator", "arguments": {"expression": "0.17*2340"}} </tool_call>'), "stop"),
+        round([{ type: "tool-call", toolCallId: "c1", toolName: "calculator", input: '{"expression":"0.17*2340"}' }], "tool-calls"),
+        round(text("t3", "It's 397.8."), "stop"),
+      ],
+    });
+    const { cb, events, content } = callbacks();
+    const result = await runAgentLoop("17% of 2340?", [], null, "chat", settings, cb, new TimingCollector());
+    expect(result.finalContent).toBe("It's 397.8.");
+    expect(content()).toBe("It's 397.8.");
+    expect(events).toContain("reset");
+    expect(result.llmCallCount).toBe(3);
+    const second = JSON.stringify((model.current as any).doStreamCalls[1].prompt);
+    expect(second).toContain("wrote a call to calculator as text");
+  });
+
+  it("keeps an answer that only mentions a tool call", async () => {
+    model.current = new MockLanguageModelV4({
+      doStream: [round(text("t1", "Use <tool_call> blocks to call tools, like this: " + "x".repeat(300)), "stop")],
+    });
+    const { cb } = callbacks();
+    const result = await runAgentLoop("how do tool calls look?", [], null, "chat", settings, cb, new TimingCollector());
+    expect(result.finalContent).toContain("Use <tool_call>");
+    expect((model.current as any).doStreamCalls).toHaveLength(1);
+  });
+
   it("puts the Shelf check in the system prompt", async () => {
     shelf.text = "Shelf check: \"Q3 Report\" looks relevant.";
     model.current = new MockLanguageModelV4({ doStream: [round(text("t1", "Hi."), "stop")] });

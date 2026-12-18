@@ -29,6 +29,7 @@ import { definitionTokens, fitMcpTools, openMcpTools, type McpAgentTool } from "
 import { detectToolIntent, formatToolCatalog, hasNearMatch, type CatalogTool } from "./tool-catalog";
 import { translateToEnglish } from "./translate";
 import { todayLine } from "./today";
+import { textToolCall } from "./text-tool-call";
 import { codeParameters, diagnoseToolFailure, lookupToolForParams } from "./tool-failure";
 import { looksNonEnglish } from "@/lib/rag/language";
 import { RICH_FORMATTING_GUIDE } from "@/lib/rich/prompt";
@@ -778,6 +779,7 @@ async function runAgentTurn(
           siblings: extension ? extensionDefs.filter((e) => e.group === extension.group).map((e) => e.name) : [],
           catalog: extensionDefs.map((e) => e.name),
           descriptions: extensionDescriptions,
+          earlierResults: steps.flatMap((s) => (s.type === "tool_result" && s.success ? [{ tool: s.name, result: s.result }] : [])),
         });
         // A tool the model named instead of calling is loaded for it.
         if (deferredTools && diagnosis.misusedTools?.length) {
@@ -1109,10 +1111,16 @@ async function runAgentTurn(
     return trimmed ? { messages: trimmed } : undefined;
   }
 
+  // Messages from a run that ended with a tool call written as text, plus
+  // the nudge to make it properly (see textToolCall below).
+  const carried: ModelMessage[] = [];
+  let textCallNudges = 0;
+  let earlierRounds = 0;
+
   const startStream = () => streamText({
     model,
     system: systemPrompt,
-    messages: [...conversation, ...prefetched],
+    messages: [...conversation, ...prefetched, ...carried],
     tools: toolMap,
     temperature: 0.3,
     // Named in Langfuse traces (lib/tracing.ts); ignored when tracing is off.
@@ -1184,6 +1192,9 @@ async function runAgentTurn(
   // a model that doesn't reason on its own gets a review pass instead.
   let sawReasoning = false;
   let roundText = "";
+  let resultSteps: Awaited<typeof result.steps> = [];
+  let text = "";
+  textRetry: for (;;) {
   for (;;) try {
     for await (const part of result.fullStream) {
       if (part.type !== "reasoning-delta" && reasoningBuffer && part.type !== "reasoning-start") flushReasoning();
@@ -1299,8 +1310,8 @@ async function runAgentTurn(
     };
   }
 
-  const resultSteps = await result.steps;
-  const text = await result.text;
+  resultSteps = await result.steps;
+  text = await result.text;
 
   // One logApiCall per LLM round-trip actually made, purposed by whether
   // that round produced tool calls (still deciding) or not (the final
@@ -1310,6 +1321,26 @@ async function runAgentTurn(
     logApiCall(settings.localLlm ? "local" : "openrouter", isFinalStep ? "chat_completion" : "agent_step", {
       tokensUsed: step.usage?.totalTokens,
     });
+  }
+
+  // The answer is only a tool call written as text: ask once for the real
+  // call, keeping this run's messages, instead of showing that text.
+  const textCall = textCallNudges === 0 && !options.probeFirstStep && !(resultSteps.at(-1)?.toolCalls?.length)
+    ? textToolCall(text, Object.keys(toolMap))
+    : null;
+  if (textCall) {
+    textCallNudges++;
+    earlierRounds += resultSteps.length;
+    carried.push(...(await result.response).messages, {
+      role: "user",
+      content: `Your last message wrote a call to ${textCall} as text, so it didn't run. If you still need it, call it through the tool interface; otherwise answer the question.`,
+    });
+    callbacks.onTokenReset();
+    lastRoundEndedAt = Date.now();
+    result = startStream();
+    continue textRetry;
+  }
+  break;
   }
 
   const lastStep = resultSteps[resultSteps.length - 1];
@@ -1374,7 +1405,7 @@ async function runAgentTurn(
     sources: sourceRegistry.getAll(),
     webSources: sourceRegistry.getWebSources(),
     rerankMethod,
-    llmCallCount: resultSteps.length + rejectedRounds + reviewCalls,
+    llmCallCount: earlierRounds + resultSteps.length + rejectedRounds + reviewCalls,
     promptTokens,
     thinking,
     route: routeRecord(finishedWithAnswer),

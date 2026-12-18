@@ -14,7 +14,7 @@
 // trace ("agent-suite": pass or fail, with the failures as the comment), so
 // a run can be filtered and compared there. It needs tracing on in the app
 // and LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY in this script's environment
-// (LANGFUSE_PUBLIC_URL if Langfuse isn't at http://localhost:3100).
+// (LANGFUSE_PUBLIC_URL if Langfuse isn't at http://127.0.0.1:3100).
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 
 const endpoint = new URL(process.env.RR_ENDPOINT ?? "");
@@ -30,7 +30,7 @@ if (!file) throw new Error("Pass a JSON case file to eval-agent-http.mjs.");
 const only = args.find(arg => arg.startsWith("--only="))?.slice(7).split(",").filter(Boolean);
 const keep = args.includes("--keep");
 const scores = args.includes("--scores");
-const langfuseUrl = (process.env.LANGFUSE_PUBLIC_URL || "http://localhost:3100").replace(/\/+$/, "");
+const langfuseUrl = (process.env.LANGFUSE_PUBLIC_URL || "http://127.0.0.1:3100").replace(/\/+$/, "");
 if (scores && !(process.env.LANGFUSE_PUBLIC_KEY && process.env.LANGFUSE_SECRET_KEY)) {
   throw new Error("--scores needs LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY.");
 }
