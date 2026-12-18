@@ -11,7 +11,7 @@ export type SourceRoute = Exclude<Route, "unsure">;
 // 10: matching tools also come before the Shelf when only a close passage
 // match pointed there (not a mention of documents, a selection, or a
 // document discussion going on).
-export const ROUTER_POLICY_VERSION = 10;
+export const ROUTER_POLICY_VERSION = 11;
 
 export function sourceRoute(tools: readonly string[]): SourceRoute {
   const docs = tools.some(name => name === "search_documents" || name === "list_documents" || name === "find_images");
@@ -71,6 +71,11 @@ const TOOL_NOTICE = /^\s*(?:you (?:have|can use)|there is)\b[^?\n]*\b(?:api|tool
 const DIRECT_EXPLANATION = /^\s*(?:how (?:to|do i|can i)\b[\s\S]*\bstep by step\b|(?:can you |could you |please )?(?:provide|give|show)(?: me)? (?:some )?examples of\b)/iu;
 const DIRECT_INSTRUCTION = /^\s*how (?:to|do i|can i|should i)\s+(?:teach|learn|train|build|create|improve)\b/iu;
 const TOOL_CAPABILITY = /\bmcp\b/iu;
+// A request that names a built-in tool to use: "Use the calculator on `2 +* 3`"
+// went to the Shelf on a close-looking chemistry passage, and Qwen3 8B, taking
+// that lookup for its own mistake, answered without the calculator (agent
+// suite, December 18, 2026).
+const NAMED_BUILTIN = /\b(?:use|using|with|run|call|try)\s+(?:the\s+|your\s+|a\s+)?(?:calculator|python(?:\s+sandbox)?|sandbox|run_python)\b|\b(?:usa|con)\s+(?:la\s+)?calcolatrice\b/iu;
 const CAPABILITY_QUESTION = words("capable|supports?|available|access|tools?|use");
 const SOURCE_FOLLOWUP = words("mentioned|listed|reported|citati|riportati");
 
@@ -151,6 +156,8 @@ export function chooseRoute(input: RouteInput, thresholdOverride?: number): Rout
     !EXPLICIT_WEB.test(instruction) && !CURRENT.test(instruction);
   let route: Route = "unsure";
   if (task && (ownTextTask || (!docRef && !online))) route = "none";
+  // "…on the totals in my invoice" still needs the Shelf.
+  else if (NAMED_BUILTIN.test(query) && !docRef && !online && !/\b(?:my|mine|mio|mia|miei|mie)\b/iu.test(query)) route = "none";
   else if (docRef && online) route = "both";
   else if (explicit) route = "web";
   else if (current) route = strong ? "both" : "web";

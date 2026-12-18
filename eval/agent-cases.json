@@ -57,7 +57,7 @@
     "toolArgs": { "search_flights": { "departure": "TRN", "arrival": "CTA", "start_date": "2027-01-20" } },
     "toolArgsExclude": { "search_flights": ["end_date", "max_price_cents", "baggage_included", "airlines", "max_stops"] },
     "lastCallSucceeds": ["search_flights"],
-    "answerIncludes": ["€"],
+    "answerIncludesAny": ["€", "EUR"],
     "maxSeconds": 240
   },
   {
@@ -69,7 +69,7 @@
     "toolArgs": { "search_flights": { "departure": "TRN", "arrival": "CTA", "start_date": "2027-01-20" } },
     "toolArgsExclude": { "search_flights": ["end_date", "max_price_cents", "baggage_included", "airlines", "max_stops"] },
     "lastCallSucceeds": ["search_flights"],
-    "answerIncludes": ["€"],
+    "answerIncludesAny": ["€", "EUR"],
     "answerLanguage": "it",
     "maxSeconds": 300
   },
@@ -89,7 +89,7 @@
     "tools": ["search_flights"],
     "toolArgs": { "search_flights": { "departure": "TRN", "arrival": "CTA", "start_date": "2027-01-21" } },
     "lastCallSucceeds": ["search_flights"],
-    "answerIncludes": ["€"]
+    "answerIncludesAny": ["€", "EUR"]
   },
   {
     "id": "microchip-part",

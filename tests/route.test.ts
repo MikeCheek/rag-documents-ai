@@ -23,7 +23,15 @@ describe("agent source routing", () => {
     ["Cosa conclude questo articolo?", "docs"],
     ["Explain monads", "unsure"],
     ["Spiega le monadi", "unsure"],
+    ["Use the calculator on the expression `2 +* 3` exactly as written, and tell me what happened.", "none"],
+    ["Run Python to plot a sine wave", "none"],
+    ["Usa la calcolatrice per 17% di 2340", "none"],
   ] as const)("routes %s to %s", (query, expected) => expect(route(query)).toBe(expected));
+
+  it("starts with a built-in tool the request names, even with a close passage", () => {
+    expect(route("Use the calculator on `2 +* 3`", { topSimilarity: 0.95 })).toBe("none");
+    expect(route("Use the calculator on the totals in my invoice", { topSimilarity: 0.95 })).toBe("docs");
+  });
 
   it("uses the calibrated similarity, with a higher bar for pairing current facts with documents", () => {
     expect(route("Explain monads", { topSimilarity: 0.878 })).toBe("unsure");
