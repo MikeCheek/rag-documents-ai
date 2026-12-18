@@ -37,7 +37,11 @@ up; it reads **Answer in progress** while the answer is still being
 written.
 
 Each answer is labeled with its mode (RAG or Agent), the number of model
-calls and the time taken.
+calls and the time taken. A leaf shows the electricity the answer used and
+its CO₂, such as *0.42 Wh · 0.1 g CO₂*: the local model's busy time, the
+cloud model's tokens and follow-up questions, measured as described in
+[Energy and CO₂](10-other-pages.md#energy-and-co). Answers from before
+this was added have no leaf.
 
 ## Follow-up questions
 

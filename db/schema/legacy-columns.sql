@@ -52,7 +52,8 @@ ALTER TABLE chat_messages
     ADD COLUMN IF NOT EXISTS web_sources jsonb,
     ADD COLUMN IF NOT EXISTS retrieval_check jsonb,
     ADD COLUMN IF NOT EXISTS follow_ups jsonb,
-    ADD COLUMN IF NOT EXISTS attachment jsonb;
+    ADD COLUMN IF NOT EXISTS attachment jsonb,
+    ADD COLUMN IF NOT EXISTS energy jsonb;
 
 ALTER TABLE agent_tools ADD COLUMN IF NOT EXISTS connection_id uuid
     REFERENCES api_connections(id) ON DELETE CASCADE;

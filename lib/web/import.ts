@@ -47,6 +47,7 @@ function extensionFor(contentType: string | null, url: URL): string | null {
   const type = contentType?.split(";")[0].trim().toLowerCase() ?? "";
   if (type === "application/pdf") return "pdf";
   if (type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") return "docx";
+  if (type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") return "xlsx";
   if (type === "text/markdown") return "md";
   if (type === "text/csv") return "csv";
   if (type === "text/plain") {
@@ -55,7 +56,7 @@ function extensionFor(contentType: string | null, url: URL): string | null {
   }
   // Servers often send files as application/octet-stream: trust the path.
   const fromPath = url.pathname.split(".").pop()?.toLowerCase();
-  if (fromPath && ["pdf", "docx", "txt", "md", "markdown", "csv"].includes(fromPath)) return fromPath;
+  if (fromPath && ["pdf", "docx", "xlsx", "txt", "md", "markdown", "csv"].includes(fromPath)) return fromPath;
   return null;
 }
 
@@ -128,7 +129,7 @@ export async function importWebDocument(
 
   if (!isHtml && !fileExt) {
     throw new WebImportError(
-      `This link is a ${response.contentType?.split(";")[0] ?? "file type"} the Shelf can't read. It takes web pages, PDF, DOCX, TXT, MD and CSV.`
+      `This link is a ${response.contentType?.split(";")[0] ?? "file type"} the Shelf can't read. It takes web pages, PDF, DOCX, XLSX, TXT, MD and CSV.`
     );
   }
   if (!isHtml && response.truncated) {

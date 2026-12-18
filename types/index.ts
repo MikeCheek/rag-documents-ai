@@ -109,6 +109,8 @@ export type ChatMessage = {
   attachment?: MessageAttachment | null;
   rerankMethod?: RerankResultMethod | string;
   agentSteps?: AgentStep[];
+  /** Electricity measured for this answer's turn and its CO₂ (lib/energy). */
+  energy?: { wh: number; co2g: number } | null;
   /** Reasoning streaming in for the current round; cleared when the round ends. */
   liveReasoning?: string;
   apiCallCount?: number;
@@ -322,6 +324,7 @@ export type StoredChatMessage = {
   retrievalCheck?: RetrievalCheck | null;
   followUps?: string[] | null;
   attachment?: { name: string; description: string } | null;
+  energy?: { wh: number; co2g: number } | null;
   createdAt: string;
 };
 

@@ -19,7 +19,7 @@ export type StreamEvent =
   | { type: "chat"; chat: unknown }
   | { type: "context"; context: unknown }
   // messageId: the saved answer; followUps: ask /api/chats/[id]/follow-ups for it.
-  | { type: "done"; messageId?: number; followUps?: boolean }
+  | { type: "done"; messageId?: number; followUps?: boolean; energy?: { wh: number; co2g: number } | null }
   | { type: "error"; message: string };
 
 export function createEventStream() {

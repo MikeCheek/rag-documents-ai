@@ -481,7 +481,7 @@ work survives restarts.
 flowchart TB
     subgraph up["When you upload"]
         direction LR
-        U["Upload"] --> X["Extract text<br/>PDF, DOCX, TXT, MD, CSV"] --> Q[("Job queue")]
+        U["Upload"] --> X["Extract text<br/>PDF, DOCX, XLSX, TXT, MD, CSV"] --> Q[("Job queue")]
     end
     subgraph bg["Background worker"]
         direction LR

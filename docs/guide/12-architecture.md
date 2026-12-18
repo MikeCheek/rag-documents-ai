@@ -69,7 +69,7 @@ and MCP servers you add.
 
 | Library | Used for |
 |---|---|
-| **transformers.js** (`@xenova/transformers`) | Running models inside the app: **multilingual-e5-small** for embeddings (search, the Shelf check, matching requests to tools), **bge-reranker-base** for local reranking, and **Whisper** (tiny or base) for voice input. |
+| **transformers.js** (`@xenova/transformers`) | Running models inside the app: **multilingual-e5-small** for embeddings (search, the Shelf check, matching requests to tools; the last 200 query embeddings are cached in memory, because one agent turn embeds the same question several times), **bge-reranker-base** for local reranking, and **Whisper** (tiny or base) for voice input. |
 | **wink-nlp** with **wink-eng-lite-web-model** | Lemmas and keywords for local query optimization (`lib/rag/local-nlp.ts`). |
 | **tesseract.js** with English and Italian data | OCR for scanned PDFs and images (`lib/rag/ocr.ts`). |
 
@@ -80,6 +80,7 @@ and MCP servers you add.
 | **unpdf** | Text and images from PDFs (`lib/rag/extract-text.ts`, `lib/rag/document-images.ts`). |
 | **@napi-rs/canvas** | Rendering PDF pages to images for OCR and figures. |
 | **mammoth** | Text from Word files (`.docx`). |
+| **exceljs** | Sheets from Excel files (`.xlsx`), as Markdown tables (`lib/rag/spreadsheet.ts`). |
 
 ### Data and server
 

@@ -102,6 +102,8 @@ A profile of the electricity Reading Room uses, over 7 days, 30 days,
   descriptions, the daily extract, follow-up questions. Hover for the
   split by source.
 - **When**: a heatmap of the week by hour, in your time zone.
+- **Under each answer**: the same estimate for that one answer, next to
+  its mode and time (see [Following an answer](02-chat.md#following-an-answer)).
 
 **How it's measured.** A container can't read the computer's power meters,
 so the app measures what it can and turns it into energy with

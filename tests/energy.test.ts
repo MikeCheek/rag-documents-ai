@@ -90,3 +90,28 @@ describe("local model busy time", () => {
     expect(busy[0].ms).toBeGreaterThanOrEqual(15);
   });
 });
+
+describe("energy under an answer", () => {
+  it("adds up what the turn measured, nested work included", async () => {
+    vi.doMock("@/lib/energy/assumptions", async (orig) => ({
+      ...(await orig<typeof import("@/lib/energy/assumptions")>()),
+      getEnergyAssumptions: async () => DEFAULT_ENERGY_ASSUMPTIONS,
+    }));
+    vi.resetModules();
+    const { newTally, settledWh, withActivity: within } = await import("@/lib/energy/context");
+    const { recordEnergy } = await import("@/lib/energy/record");
+    const tally = newTally();
+    await within("agent", async () => {
+      // 36 s on the local model at 65 W = 0.65 Wh.
+      void recordEnergy({ source: "local_model", durationMs: 36_000 });
+      // Follow-up questions run as their own activity but count for this turn.
+      await within("follow_ups", async () => {
+        void recordEnergy({ source: "cloud_model", tokens: 2_000 });
+      });
+    }, tally);
+    // Outside the turn: not counted.
+    void recordEnergy({ source: "local_model", durationMs: 36_000 });
+    expect(await settledWh(tally)).toBeCloseTo(0.65 + 0.2, 6);
+    vi.doUnmock("@/lib/energy/assumptions");
+  });
+});

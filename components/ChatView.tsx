@@ -68,6 +68,7 @@ function storedToChatMessage(m: StoredChatMessage): ChatMessage {
     retrievalCheck: m.retrievalCheck ?? undefined,
     followUps: m.followUps ?? undefined,
     attachment: m.attachment ?? undefined,
+    energy: m.energy ?? undefined,
   };
 }
 
@@ -491,7 +492,7 @@ export function ChatView({
           } else if (event.type === "context") {
             setContext(event.context as ContextUsage);
           } else if (event.type === "done") {
-            update({ isStreaming: false, liveReasoning: undefined, ...(event.followUps ? { followUpsLoading: true } : {}) });
+            update({ isStreaming: false, liveReasoning: undefined, ...(event.energy ? { energy: event.energy } : {}), ...(event.followUps ? { followUpsLoading: true } : {}) });
             if (event.followUps && event.messageId) followUpsFor = String(event.messageId);
           }
         }

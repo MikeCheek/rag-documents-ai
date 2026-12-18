@@ -16,6 +16,7 @@ results, and call more tools before it writes the answer. Switch to it with
 | `find_images` | Finds figures, charts and photos inside your documents by what they show, and puts them in the answer. Only pictures already described in the background are found (see [The Shelf](04-shelf-and-reader.md#images-inside-documents)). |
 | `run_python` | Runs Python code in a locked-down sandbox and returns its output and any plots. See [Running code](#running-code). Only offered when the sandbox is running. |
 | `current_datetime` | The current date and time in any time zone. |
+| `add_to_shelf` | Adds a public web page or online file (PDF, DOCX, XLSX, TXT, MD, CSV) to the Shelf, when you ask it to save something. It always asks first: an approval card shows the address, and nothing is downloaded until you approve. It works like the **Add to shelf** button (see [Web sources](#web-sources-and-add-to-shelf)). |
 | `remember`, `list_memories`, `forget` | Memory that lasts across chats (see below). |
 | Your tools | HTTP APIs and MCP servers you add under **Method → Integrations**. See [Integrations](06-integrations.md). |
 | `load_tools` | Only when your tools are too large to send whole: loads tools from the tool catalog by name (see [What the agent knows](#what-the-agent-knows-on-every-turn)). |
@@ -240,6 +241,9 @@ back to the site.
   message instead of saving the wrong thing.
 - When the agent reads several pages, a prompt under the answer offers to
   add them all at once.
+- You can also ask the agent to do it ("save that paper to my Shelf"). It
+  calls `add_to_shelf`, which waits for your approval like an MCP action
+  that changes something.
 
 Web pages are untrusted content: the agent is told to treat them as
 evidence, never as instructions.

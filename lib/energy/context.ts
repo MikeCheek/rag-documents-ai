@@ -15,20 +15,45 @@ export type EnergyActivity =
   | "app"
   | "other";
 
+/**
+ * The energy of one chat turn, added up as it's measured, for the figure
+ * under its answer. `pending` holds recordings still being written, so the
+ * turn can wait for them before saving the answer.
+ */
+export type EnergyTally = { wh: number; pending: Promise<unknown>[] };
+
+export function newTally(): EnergyTally {
+  return { wh: 0, pending: [] };
+}
+
+/** The tally's total once every recording has been counted. */
+export async function settledWh(tally: EnergyTally): Promise<number> {
+  await Promise.allSettled(tally.pending);
+  return tally.wh;
+}
+
+export type EnergyContext = { activity: EnergyActivity; tally?: EnergyTally };
+
 // One store for the whole process: Next.js bundles instrumentation.ts (the
 // worker) separately from the route handlers, and each bundle would
 // otherwise get its own.
 const KEY = Symbol.for("reading-room.energy-activity");
-const storage: AsyncLocalStorage<EnergyActivity> =
-  ((globalThis as Record<symbol, unknown>)[KEY] as AsyncLocalStorage<EnergyActivity> | undefined)
-  ?? ((globalThis as Record<symbol, unknown>)[KEY] = new AsyncLocalStorage<EnergyActivity>());
+const storage: AsyncLocalStorage<EnergyContext> =
+  ((globalThis as Record<symbol, unknown>)[KEY] as AsyncLocalStorage<EnergyContext> | undefined)
+  ?? ((globalThis as Record<symbol, unknown>)[KEY] = new AsyncLocalStorage<EnergyContext>());
 
-/** Runs `fn` with `activity` as what the app is doing. */
-export function withActivity<T>(activity: EnergyActivity, fn: () => T): T {
-  return storage.run(activity, fn);
+/** Runs `fn` with `activity` as what the app is doing; `tally` adds up its energy. */
+export function withActivity<T>(activity: EnergyActivity, fn: () => T, tally?: EnergyTally): T {
+  // A nested activity (follow-up questions inside a turn) keeps the turn's tally.
+  return storage.run({ activity, tally: tally ?? storage.getStore()?.tally }, fn);
 }
 
 export function currentActivity(): EnergyActivity | undefined {
+  return storage.getStore()?.activity;
+}
+
+/** The activity and tally in force now, to carry to where energy is measured later. */
+export function currentEnergyContext(): EnergyContext | undefined {
   return storage.getStore();
 }
 

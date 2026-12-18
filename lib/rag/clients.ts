@@ -6,7 +6,7 @@ import { extractReasoningMiddleware, wrapLanguageModel } from "ai";
 import type { AppSettings } from "@/types";
 import { withReasoningContentAsReasoning } from "./think";
 import { serializedLocalFetch } from "./local-queue";
-import { currentActivity, type EnergyActivity } from "@/lib/energy/context";
+import { currentEnergyContext, type EnergyContext } from "@/lib/energy/context";
 import { recordEnergy } from "@/lib/energy/record";
 
 type LlmSettings = Pick<AppSettings, "localLlm" | "openrouterModel">;
@@ -18,8 +18,11 @@ type LlmSettings = Pick<AppSettings, "localLlm" | "openrouterModel">;
 const localFetch: typeof fetch = serializedLocalFetch((input, init) => fetch(input, { ...init, redirect: "error" }), {
   healthCheck: true,
   // The energy profile: how long the server was busy, and for what.
-  captureContext: () => currentActivity(),
-  onBusy: (ms, activity) => void recordEnergy({ source: "local_model", durationMs: ms }, activity as EnergyActivity | undefined),
+  captureContext: () => currentEnergyContext(),
+  onBusy: (ms, context) => {
+    const c = context as EnergyContext | undefined;
+    void recordEnergy({ source: "local_model", durationMs: ms }, c?.activity, c?.tally);
+  },
 });
 
 export function getLlmClient(settings: LlmSettings) {

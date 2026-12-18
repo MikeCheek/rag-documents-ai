@@ -26,6 +26,7 @@ export default function manifest(): MetadataRoute.Manifest {
             accept: [
               "application/pdf",
               "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
               "text/plain",
               "text/markdown",
               "text/csv",
@@ -37,6 +38,7 @@ export default function manifest(): MetadataRoute.Manifest {
               ".txt",
               ".md",
               ".csv",
+              ".xlsx",
             ],
           },
         ],

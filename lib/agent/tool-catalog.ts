@@ -193,7 +193,7 @@ let backgroundVectors: Promise<number[][]> | null = null;
 export async function detectToolIntent(query: string, tools: CatalogTool[]): Promise<{ preload: string[]; scores: ToolIntentScore[] }> {
   if (tools.length === 0 || !query.trim()) return { preload: [], scores: [] };
   try {
-    const { generateEmbeddings } = await import("@/lib/rag/embeddings");
+    const { generateEmbedding, generateEmbeddings } = await import("@/lib/rag/embeddings");
     backgroundVectors ??= generateEmbeddings(BACKGROUND_REQUESTS, "query").catch((err) => {
       backgroundVectors = null;
       throw err;
@@ -204,7 +204,7 @@ export async function detectToolIntent(query: string, tools: CatalogTool[]): Pro
       const fresh = await generateEmbeddings(missing, "passage");
       missing.forEach((t, i) => vectorCache.set(t, fresh[i]));
     }
-    const [[queryVector], background] = await Promise.all([generateEmbeddings([query], "query"), backgroundVectors]);
+    const [queryVector, background] = await Promise.all([generateEmbedding(query), backgroundVectors]);
     const scores = scoreTools(query, tools, { query: queryVector, tools: texts.map((t) => vectorCache.get(t)!), background });
     return { preload: toolsToPreload(scores), scores };
   } catch (err) {

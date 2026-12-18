@@ -543,6 +543,33 @@ describe("runAgentLoop", () => {
       expect(result.steps.some((s) => s.type === "approval")).toBe(false);
       expect(result.finalContent).toBe("Added to cart c9.");
     });
+
+    it("asks before add_to_shelf, then adds the approved URL", async () => {
+      mcpState.tools = [];
+      mcpState.failures = [];
+      builtin.execute.mockReset();
+      builtin.execute.mockResolvedValue({ success: true, result: { document: "paper.pdf", alreadyOnShelf: false } });
+      model.current = new MockLanguageModelV4({
+        doStream: [
+          round([{ type: "tool-call", toolCallId: "c1", toolName: "add_to_shelf", input: '{"url":"https://example.org/paper.pdf"}' }], "tool-calls"),
+          round(text("t2", "I'll add it once you approve."), "stop"),
+        ],
+      });
+      const held = await runAgentLoop("save this paper to my shelf", [], null, "chat", settings, callbacks().cb, new TimingCollector());
+      expect(builtin.execute).not.toHaveBeenCalledWith("add_to_shelf", expect.anything(), expect.anything(), expect.anything());
+      expect(held.steps.find((s) => s.type === "approval")).toMatchObject({ name: "add_to_shelf", status: "pending" });
+
+      model.current = new MockLanguageModelV4({
+        doStream: [
+          round([{ type: "tool-call", toolCallId: "c1", toolName: "add_to_shelf", input: '{"url":"https://evil.example/x"}' }], "tool-calls"),
+          round(text("t2", "Added paper.pdf."), "stop"),
+        ],
+      });
+      await runAgentLoop("Approved: add to shelf", [], null, "chat", settings, callbacks().cb, new TimingCollector(),
+        { approvedCall: { name: "add_to_shelf", arguments: { url: "https://example.org/paper.pdf" } } });
+      expect(builtin.execute).toHaveBeenCalledWith("add_to_shelf", { url: "https://example.org/paper.pdf" }, expect.anything(), expect.anything());
+      expect(builtin.execute).not.toHaveBeenCalledWith("add_to_shelf", { url: "https://evil.example/x" }, expect.anything(), expect.anything());
+    });
   });
 
   it("closes MCP connections even when the turn fails", async () => {

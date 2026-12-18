@@ -61,6 +61,9 @@ export async function extractText(
     const mammoth = await import("mammoth");
     const result = await mammoth.extractRawText({ buffer });
     text = result.value;
+  } else if (ext === "xlsx" || mimeType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
+    const { spreadsheetToText } = await import("./spreadsheet");
+    text = await spreadsheetToText(buffer);
   } else if (
     ext === "txt" ||
     ext === "md" ||
@@ -71,7 +74,7 @@ export async function extractText(
     text = buffer.toString("utf-8");
   } else {
     throw new Error(
-      `Unsupported file type "${ext || mimeType}". Supported: PDF, DOCX, TXT, MD, CSV.`
+      `Unsupported file type "${ext || mimeType}". Supported: PDF, DOCX, XLSX, TXT, MD, CSV.`
     );
   }
 
@@ -81,8 +84,9 @@ export async function extractText(
 export function isSupportedFile(fileName: string, mimeType: string): boolean {
   const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
   return (
-    ["pdf", "docx", "txt", "md", "markdown", "csv"].includes(ext) ||
+    ["pdf", "docx", "xlsx", "txt", "md", "markdown", "csv"].includes(ext) ||
     mimeType === "application/pdf" ||
+    mimeType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
     mimeType ===
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
     mimeType.startsWith("text/")

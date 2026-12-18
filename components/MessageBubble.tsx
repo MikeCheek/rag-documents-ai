@@ -14,7 +14,7 @@ import { MermaidDiagram } from "./rich/MermaidDiagram";
 import { CodeBlock } from "./rich/CodeBlock";
 import { SandboxFigures } from "./rich/SandboxFigures";
 import "highlight.js/styles/github-dark.css";
-import { AlertTriangle, CornerDownRight, Bot, BookOpen, Clock, Copy, Check, Pencil, ChevronLeft, ChevronRight, Library } from "lucide-react";
+import { AlertTriangle, CornerDownRight, Bot, BookOpen, Clock, Copy, Check, Pencil, ChevronLeft, ChevronRight, Library, Leaf } from "lucide-react";
 import type { AgentOptions, ChatMessage, CitationCheck, RetrievalCheck, Source, WebSource } from "@/types";
 import { normalizeMathDelimiters } from "@/lib/markdown";
 import { PipelineStatus } from "./PipelineStatus";
@@ -83,18 +83,32 @@ function CopyButton({ text, className }: { text: string; className?: string }) {
   );
 }
 
+function formatEnergyShort(wh: number): string {
+  if (wh >= 1000) return `${(wh / 1000).toFixed(2)} kWh`;
+  if (wh >= 1) return `${wh.toFixed(wh >= 10 ? 0 : 1)} Wh`;
+  return `${(wh * 1000).toFixed(0)} mWh`;
+}
+
+function formatCo2Short(g: number): string {
+  if (g >= 1000) return `${(g / 1000).toFixed(2)} kg`;
+  if (g >= 1) return `${g.toFixed(g >= 10 ? 0 : 1)} g`;
+  return `${(g * 1000).toFixed(0)} mg`;
+}
+
 function ModeBadge({
   mode,
   apiCallCount,
   durationMs,
   createdAt,
   agentOptions,
+  energy,
 }: {
   mode: "rag" | "agent";
   apiCallCount?: number;
   durationMs?: number;
   createdAt?: string;
   agentOptions?: AgentOptions | null;
+  energy?: { wh: number; co2g: number } | null;
 }) {
   const isAgent = mode === "agent";
   const deepThinking = agentOptions?.deepThinking ?? false;
@@ -136,6 +150,15 @@ function ModeBadge({
       )}
       {createdAt && (
         <span className="normal-case text-paper-400/60">{formatClockTime(createdAt)}</span>
+      )}
+      {energy && energy.wh > 0 && (
+        <span
+          className="normal-case text-paper-400/80 flex items-center gap-1"
+          title="Electricity measured for this answer (the local model's busy time and cloud tokens), and its CO₂ at your grid's intensity. The Ledger has the details."
+        >
+          <Leaf size={10} />
+          {formatEnergyShort(energy.wh)} · {formatCo2Short(energy.co2g)} CO₂
+        </span>
       )}
       {isAgent && agentOptions?.traceUrl && (
         <a
@@ -355,6 +378,7 @@ function MessageBubbleView({
                   durationMs={message.durationMs}
                   createdAt={message.createdAt}
                   agentOptions={message.agentOptions}
+                  energy={message.energy}
                 />
               )}
 

@@ -1,8 +1,8 @@
 # Getting started
 
 The Reading Room is a private web app for asking questions about your own
-documents. You put files on the **Shelf** (PDF, Word, text, Markdown or
-CSV), and then ask questions in the **Chat**. Every answer cites the exact
+documents. You put files on the **Shelf** (PDF, Word, Excel, text, Markdown
+or CSV), and then ask questions in the **Chat**. Every answer cites the exact
 passages it used, with their document and page, so you can check it.
 
 This guide is the starting point. The other guides go into each part in

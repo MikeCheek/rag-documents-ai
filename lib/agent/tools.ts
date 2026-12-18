@@ -15,6 +15,7 @@ import { htmlToReadable, looksLikeHtml } from "@/lib/web/readable";
 import { findPdfLink, isPdfUrl } from "@/lib/web/pdf-link";
 import { extractText } from "@/lib/rag/extract-text";
 import { documentAsFile, runForModel, runInSandbox, sandboxUrl } from "./sandbox";
+import { importWebDocument, WebImportError } from "@/lib/web/import";
 
 // Every built-in tool follows the OpenAI-compatible function-calling shape,
 // which OpenRouter passes straight through to whichever underlying model is
@@ -170,6 +171,22 @@ export const BUILTIN_TOOL_DEFINITIONS = [
   {
     type: "function" as const,
     function: {
+      name: "add_to_shelf",
+      description:
+        "Add a public web page or online file (PDF, DOCX, XLSX, TXT, MD, CSV) to the user's Shelf, where it's processed in the background and becomes searchable in later questions. Use it only when the user asks to save, add or keep something on their Shelf. The user approves each call first.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "The public http(s) URL of the page or file. For a paper, its PDF link when you have one." },
+          title: { type: "string", description: "Optional: the title to use when the page doesn't give one." },
+        },
+        required: ["url"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
       name: "remember",
       description:
         "Save a fact, preference, or standing instruction to persistent memory, which carries across every future chat, not just this one. Call this whenever the user asks you to remember something, or states something you should always/never do, a preference, or a fact about themselves worth keeping — don't just say you'll remember it, actually save it.",
@@ -231,6 +248,28 @@ export function isBuiltinTool(name: string): boolean {
 /** Tools actually offered to the model this turn - web_search is left out
  *  entirely (rather than offered and guaranteed to fail) when no SearXNG
  *  instance is configured. */
+/** Built-in tools that change something: each call waits for the user's approval (lib/agent/loop.ts). */
+export const BUILTIN_ACTION_TOOLS = new Set(["add_to_shelf"]);
+
+async function execAddToShelf(args: Record<string, any>) {
+  const url = typeof args?.url === "string" ? args.url.trim() : "";
+  if (!/^https?:\/\//i.test(url)) throw new Error("url must be a public http(s) address.");
+  const title = typeof args?.title === "string" ? args.title.slice(0, 300) : null;
+  try {
+    const { document, alreadyOnShelf } = await importWebDocument(url, { hintTitle: title, expectPdf: isPdfUrl(url) });
+    return {
+      document: document.name,
+      alreadyOnShelf,
+      note: alreadyOnShelf
+        ? "It was already on the Shelf."
+        : "Added. It's being split into passages and embedded in the background, and becomes searchable in a minute or two.",
+    };
+  } catch (err) {
+    if (err instanceof WebImportError) throw new Error(err.message);
+    throw err;
+  }
+}
+
 export function getAvailableBuiltinTools(settings: AppSettings) {
   return BUILTIN_TOOL_DEFINITIONS.filter(
     (t) =>
@@ -692,6 +731,8 @@ export async function executeBuiltinTool(
       }
       case "fetch_web_page":
         return await execFetchWebPage(args);
+      case "add_to_shelf":
+        return { success: true, result: await execAddToShelf(args) };
       case "remember":
         return { success: true, result: await execRemember(args) };
       case "list_memories":

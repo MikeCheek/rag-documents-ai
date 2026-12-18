@@ -16,6 +16,7 @@ import {
   getAvailableBuiltinTools,
   getBuiltinToolInfo,
   executeBuiltinTool,
+  BUILTIN_ACTION_TOOLS,
 } from "./tools";
 import {
   loadConnections,
@@ -432,7 +433,7 @@ async function runAgentTurn(
   // that call (options.approvedCall). One action waits at a time.
   let pendingApproval: { name: string; arguments: Record<string, unknown> } | null = null;
   let approvedUsed = false;
-  const approvalGate = (name: string, call: McpAgentTool["call"]) => async (args: Record<string, unknown>): Promise<ToolOutcome> => {
+  const approvalGate = (name: string, call: (args: Record<string, unknown>) => Promise<ToolOutcome>) => async (args: Record<string, unknown>): Promise<ToolOutcome> => {
     const approved = options.approvedCall;
     if (approved && approved.name === name && !approvedUsed) {
       approvedUsed = true;
@@ -518,8 +519,9 @@ async function runAgentTurn(
     if (!preload.includes(lookup)) preload.push(lookup);
     codeLookups.push({ tool: name, params, lookup });
   }
-  const approvedCall = options.approvedCall && extensionByName.has(options.approvedCall.name) ? options.approvedCall : undefined;
-  if (approvedCall && !preload.includes(approvedCall.name)) preload.unshift(approvedCall.name);
+  const approvedCall = options.approvedCall && (extensionByName.has(options.approvedCall.name) || builtinNameSet.has(options.approvedCall.name))
+    ? options.approvedCall : undefined;
+  if (approvedCall && extensionByName.has(approvedCall.name) && !preload.includes(approvedCall.name)) preload.unshift(approvedCall.name);
   const initialExtensions = fitMcpTools(
     (loadEverything ? extensionDefs : preload.map((name) => extensionByName.get(name)!)),
     loadEverything ? Number.POSITIVE_INFINITY : extensionBudgetTokens
@@ -549,7 +551,7 @@ async function runAgentTurn(
     extensionDefs.length
       ? "When a tool result gives codes (airlines, airports, currencies) without names, show them as given or with the name the result itself gives. Don't expand a code into a name from memory."
       : null,
-    extensionDefs.some((e) => e.changesState)
+    extensionDefs.some((e) => e.changesState) || builtinDefs.some((d) => BUILTIN_ACTION_TOOLS.has(d.function.name))
       ? "Tools that change something (carts, bookings, messages, records) run only after the user approves the call: when you call one, the app shows the user Approve and Decline buttons. Call one only when the user asked for that action, and never say an action was done unless its result says so."
       : null,
     approvedCall
@@ -832,7 +834,11 @@ async function runAgentTurn(
   for (const def of builtinDefs) {
     const name = def.function.name;
     const recordedWebTool = options.replayEvaluation && (name === "web_search" || name === "fetch_web_page");
-    const execute = makeExecutor(name, (args) =>
+    // add_to_shelf changes the Shelf: held for the user's approval like an MCP action.
+    const gate = BUILTIN_ACTION_TOOLS.has(name) && !options.probeFirstStep
+      ? (run: (args: Record<string, unknown>) => Promise<ToolOutcome>) => approvalGate(name, run)
+      : (run: (args: Record<string, unknown>) => Promise<ToolOutcome>) => run;
+    const execute = makeExecutor(name, gate((args) =>
       recordedWebTool
         ? Promise.resolve({
           success: (options.replayEvaluation?.webResults.get(name)?.length ?? 0) > 0,
@@ -840,7 +846,7 @@ async function runAgentTurn(
             note: "Recorded evidence for the original question. No live lookup was sent." },
         })
         : executeBuiltinTool(name, args, settings, { documentIds: options.documentIds })
-    );
+    ));
     prefetchExecutors.set(name, execute);
     toolMap[name] = tool({
       description: def.function.description,

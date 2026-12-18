@@ -42,7 +42,9 @@ import type { Source } from "@/types";
 import { readJson } from "@/lib/http/read-json";
 import { validTimeZone } from "@/lib/agent/today";
 import { parseApprovalAnswer, recordApproval } from "@/lib/agent/approvals";
-import { withActivity } from "@/lib/energy/context";
+import { newTally, settledWh, withActivity } from "@/lib/energy/context";
+import { getEnergyAssumptions } from "@/lib/energy/assumptions";
+import { co2Grams } from "@/lib/energy/record";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -67,7 +69,18 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Tagged for the energy profile: everything this turn runs counts as it.
+  // Tagged for the energy profile: everything this turn runs counts as it,
+  // and the tally adds up its energy for the figure under the answer.
+  const tally = newTally();
+  const turnEnergy = async (): Promise<{ wh: number; co2g: number } | null> => {
+    if (process.env.ENERGY_PROFILE === "0") return null;
+    try {
+      const wh = await settledWh(tally);
+      return { wh, co2g: co2Grams(wh, await getEnergyAssumptions()) };
+    } catch {
+      return null;
+    }
+  };
   withActivity(body?.mode === "agent" ? "agent" : "chat", async () => {
     let chatId: string | undefined;
     // Tracked outside the try so a failure partway through a turn can still
@@ -333,6 +346,7 @@ export async function POST(req: NextRequest) {
             promptTokens,
             editGroupId,
             agentOptions: { deepThinking, deepResearch, thinking, ...(route && { route }), ...(traceLink && { traceUrl: traceLink }) },
+            energy: await turnEnergy(),
           })
           .returning();
         awaitingReply = false;
@@ -349,6 +363,7 @@ export async function POST(req: NextRequest) {
           type: "done",
           messageId: assistantMessage.id,
           followUps: settings.followUps && !!finalContent && !wasStopped,
+          energy: assistantMessage.energy ?? null,
         });
         return;
       }
@@ -520,6 +535,7 @@ export async function POST(req: NextRequest) {
           durationMs,
           promptTokens,
           editGroupId,
+          energy: await turnEnergy(),
         })
         .returning();
       awaitingReply = false;
@@ -536,6 +552,7 @@ export async function POST(req: NextRequest) {
         type: "done",
         messageId: assistantMessage.id,
         followUps: settings.followUps && !!answer && !req.signal.aborted,
+        energy: assistantMessage.energy ?? null,
       });
     } catch (err: any) {
       const stopped = req.signal.aborted;

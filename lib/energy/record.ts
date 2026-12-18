@@ -5,7 +5,7 @@
 import os from "node:os";
 import { energySamplesTable, getDb } from "@/db";
 import { getEnergyAssumptions, type EnergyAssumptions } from "./assumptions";
-import { activityForPurpose, currentActivity, type EnergyActivity } from "./context";
+import { activityForPurpose, currentEnergyContext, type EnergyActivity, type EnergyTally } from "./context";
 
 export type EnergySource = "local_model" | "cloud_model" | "app";
 
@@ -36,15 +36,29 @@ export function co2Grams(wh: number, a: Pick<EnergyAssumptions, "gridGramsPerKwh
   return (wh / 1000) * a.gridGramsPerKwh;
 }
 
-export async function recordEnergy(m: EnergyMeasurement, activity?: EnergyActivity): Promise<void> {
-  if (process.env.ENERGY_PROFILE === "0") return;
+/**
+ * Records a measurement. `activity` and `tally` default to the ones in
+ * force now (lib/energy/context.ts). The write is added to the tally's
+ * pending list, so a turn that waits for it (settledWh) counts this energy.
+ */
+export function recordEnergy(m: EnergyMeasurement, activity?: EnergyActivity, tally?: EnergyTally): Promise<void> {
+  if (process.env.ENERGY_PROFILE === "0") return Promise.resolve();
+  const context = currentEnergyContext();
+  const turn = tally ?? context?.tally;
+  const done = write(m, activity ?? context?.activity ?? "other", turn);
+  turn?.pending.push(done);
+  return done;
+}
+
+async function write(m: EnergyMeasurement, activity: EnergyActivity, tally: EnergyTally | undefined): Promise<void> {
   try {
     const a = await getEnergyAssumptions();
     const wh = energyWh(m, a);
     if (!(wh > 0)) return;
+    if (tally) tally.wh += wh;
     await getDb().insert(energySamplesTable).values({
       source: m.source,
-      activity: activity ?? currentActivity() ?? "other",
+      activity,
       durationMs: m.source === "local_model" ? Math.round(m.durationMs) : null,
       cpuMs: m.source === "app" ? Math.round(m.cpuMs) : null,
       tokens: m.source === "cloud_model" ? m.tokens : null,
@@ -57,5 +71,5 @@ export async function recordEnergy(m: EnergyMeasurement, activity?: EnergyActivi
 
 /** A cloud model call from the usage log (lib/rag/usage.ts). */
 export function recordCloudCall(purpose: string, tokens: number | null | undefined): void {
-  void recordEnergy({ source: "cloud_model", tokens: tokens ?? null }, currentActivity() ?? activityForPurpose(purpose));
+  void recordEnergy({ source: "cloud_model", tokens: tokens ?? null }, currentEnergyContext()?.activity ?? activityForPurpose(purpose));
 }
