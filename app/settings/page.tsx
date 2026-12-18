@@ -8,6 +8,7 @@ import { Check, SlidersHorizontal, Bot, Brain, AlertTriangle, Database, Mic, Plu
 import type { AppSettings, QueryOptimizationMode, RerankMode } from "@/types";
 import { AgentToolsManager } from "@/components/settings/AgentToolsManager";
 import { ApiConnectionsManager } from "@/components/settings/ApiConnectionsManager";
+import { AutomationEndpointsManager } from "@/components/settings/AutomationEndpointsManager";
 import { McpServersManager } from "@/components/settings/McpServersManager";
 import { WebSearchSettings } from "@/components/settings/WebSearchSettings";
 import { MemoryManager } from "@/components/settings/MemoryManager";
@@ -322,6 +323,11 @@ export default function SettingsPage() {
 
             {tab === "integrations" && (
               <>
+                <section>
+                  <h2 className="text-xs text-paper-400 mb-3">Automation endpoints</h2>
+                  <p className="text-xs text-paper-400 mb-3">Create a URL and bearer token for scripts or tests. Select the app actions each endpoint can call.</p>
+                  <AutomationEndpointsManager />
+                </section>
                 <section>
                   <h2 className="text-xs text-paper-400 mb-3">API connections</h2>
                   <ApiConnectionsManager onChanged={() => setIntegrationsVersion((v) => v + 1)} />

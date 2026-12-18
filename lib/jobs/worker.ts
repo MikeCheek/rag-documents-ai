@@ -1,3 +1,4 @@
+import { withActivity } from "@/lib/energy/context";
 import { startImageLoop } from "@/lib/rag/document-images";
 import { notifyDocumentFinished, notifyMorningIfDue } from "@/lib/notify/events";
 import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
@@ -53,7 +54,7 @@ export async function runNextJob(): Promise<boolean> {
   if (!job) return false;
 
   try {
-    await processJob(job);
+    await withActivity("documents", () => processJob(job));
     await completeJob(job.id);
     if (job.type === "ingest") void notifyDocumentFinished(job.documentId, null);
   } catch (err) {
@@ -245,7 +246,7 @@ export function startWorker() {
         // it runs alongside the queue, not as a job.
         if (Date.now() - dailyCheckedAt > DAILY_CHECK_MS) {
           dailyCheckedAt = Date.now();
-          await prepareIfMorning();
+          await withActivity("daily", () => prepareIfMorning());
           await notifyMorningIfDue().catch((err) => console.error("Morning notification failed:", describeError(err)));
         }
         const didWork = await runNextJob();

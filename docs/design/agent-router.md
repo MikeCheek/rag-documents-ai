@@ -380,6 +380,118 @@ From the test, to fix or accept:
 Real use will show others. Add each to the labeled questions before
 changing a pattern, so that a fix doesn't break something else unnoticed.
 
+## Extension tools: catalog, intent and load_tools (policies 7 and 8)
+
+**Added:** December 16, 2026.
+
+MCP servers made the agent's requests too large: lastminute.com's 23
+tools are about 16,000 tokens of definitions, re-sent every round. With
+the local model's 8–12K window, the request was full before the
+conversation started, and no tool could be called.
+
+- **Catalog.** When extension tools (MCP and custom) total more than about
+  1,500 tokens, the system prompt lists every tool's name and first
+  sentence instead (`lib/agent/tool-catalog.ts`), and only loaded tools
+  are sent (`activeTools` per round). The prompt also names the Shelf's
+  documents (`shelfCatalog`), names only, so the hint can't be mistaken
+  for evidence.
+- **Intent preload.** No model call, for the reason in
+  [Alternatives](#a-model-call-that-classifies-the-question-first). Each
+  tool's name and first sentence are embedded. A tool's score is how many
+  standard deviations closer the request is than 20 unrelated background
+  requests are (without that correction, the 6,000-character hotel
+  search came first for "what's 17% of 2340"). A word from the tool's
+  name adds 1, and the server's name adds 1.5. Preloaded: a score of 3,
+  or 1.5 with a word match, and within 1.5 of the best (at most 4). Not
+  preloaded when the router says the question is about the user's
+  documents, unless the server is named.
+- **Fitting.** Loaded tools are taken best match first: each whole if it
+  fits, else shortened, else left out. Shortening keeps a description's
+  opening and its lines that name a parameter (`compactDescription`). The
+  first version cut every description to 400 characters, which lost
+  search_flights' "end_date: … for a return trip, empty for one way", and
+  the model searched a round trip when asked for flights "next week".
+- **Today's date.** The prompt states the date and time in the browser's
+  time zone (`lib/agent/today.ts`). Without it, the model used a date from
+  its training data (2023-10-26) for "next week".
+- **Failure diagnosis.** A failed call's result carries `diagnosis`:
+  `arguments`, `tool` or `unclear`, the arguments to check, and the
+  server's lookup tools (`lib/agent/tool-failure.ts`). Found live: asked
+  for flights from "TUR" (Turin is TRN), lastminute.com answered "HTTP
+  422: … returned nothing", and the model told the user there were no
+  flights. With TRN the same search returns 21.
+- **load_tools.** Loads any catalog tool by name for the next round.
+  Earlier loads that weren't called may be unloaded to stay within a
+  quarter of the window.
+- **Route.** With tools preloaded, a "web" route that came only from
+  current-sounding words (not "online" or a URL), or an "unsure" one,
+  becomes "none": the first step may use the loaded tools but not a
+  lookup. Hence policy version 7.
+- **Policy 8: the agent chooses when there's a catalog.** Without a
+  preloaded match, a "web" route that came only from current-sounding
+  words becomes "unsure": the first step isn't forced to be a web search,
+  since a catalog tool may fit better. Explicit web requests and URLs are
+  still forced.
+- **Policy 10: matching tools before a passage-only Shelf route.** With
+  matching tools loaded, a "docs" or "both" route that came only from a
+  close passage (not a mention of documents, selected documents, or a
+  document discussion going on) also starts with the tools. Found when
+  the benchmark guide on the Shelf, which describes the Turin to Catania
+  flight tests, sent "Cerca voli da Torino a Catania…" to the Shelf, and
+  the agent answered from the guide instead of searching flights.
+- **Word matching** also counts two long words with the same first seven
+  letters ("compliant" and the `compliance` in a tool's name), so "Is the
+  PIC18F47Q10 RoHS compliant?" loads Microchip's compliance tool.
+- **Codes and IDs** (`codeParameters`, `lookupToolForParams` in
+  `lib/agent/tool-failure.ts`). In Langfuse traces of the agent task suite,
+  Qwen3 8B guessed Turin and Catania's airport codes wrong on 5 of about
+  15 flight searches (TXL, CTN, CAT, "Turin", a region ID), and after a
+  failure sometimes picked `resolve_destination_id` (hotel IDs) over
+  `resolve_geography` (airports), or gave up. A matched tool with required
+  parameters described as codes now brings its lookup tool, with a prompt
+  line to use it; after a failed call with a code-like value, the next
+  round offers only that lookup tool, with `toolChoice: "required"`, once
+  per lookup tool per turn. The lookup is the one the parameter's
+  description names; with none named, it must share at least two words
+  with the parameter's description, and more than the next candidate
+  (three against two for `resolve_geography` over `resolve_destination_id`).
+- **A tool's name passed as a value.** Qwen3 8B once called
+  `search_documents` with `documents: ["microchip__search_product_compliance_info"]`.
+  The failure diagnosis now says to call that tool instead, and loads it.
+- **Policy 9: only when a catalog tool may fit.** Policy 8 left every such
+  request to the model. In the agent task suite (December 17, 2026),
+  Qwen3 8B then answered "What's the weather forecast for Catania this
+  weekend?" with "I don't have access to real-time weather", with no
+  search. Now the web search stays forced unless a catalog tool nearly
+  matches (`hasNearMatch`: a word from its name, or a score of at least
+  1.2, against 3 to preload it) or the request is in another language and
+  couldn't be translated, so nothing could be matched. On the 29 real
+  tools, the weather question's closest tool scored -0.23 and "latest
+  stable version of Node.js" 0.96; flight and hotel requests match a word.
+- **Translation.** Tool texts are usually English. When the catalog is in
+  use and the request looks non-English (`looksNonEnglish`: a non-English
+  function word and no English one, or accented letters), it's translated
+  with one short call to the configured model, thinking off, with a
+  limit of 20 seconds on OpenRouter and 45 seconds on a local model, and
+  one retry (`lib/agent/translate.ts`). The local limit was 20 seconds,
+  with no retry, until both Italian cases in the agent task suite timed
+  out: a local server busy with other work took 50 seconds to answer a
+  61-token translation. A reply that's empty or far too long counts as a
+  failure, and the log says which. The translation is used only to match
+  tools and as a hint in the prompt; the conversation keeps the user's
+  words, and the prompt asks for the answer in their language. If the
+  call fails, the original text is matched, and a web search the request
+  only implies is left to the agent (policy 9).
+
+Measured on the real lastminute.com and Microchip tools (29 tools), with
+22 requests: no tool preloaded for any of the 11 requests that need none
+(documents, arithmetic, translation, news, time). Clear requests ("add a
+checked bag", "flight prices from Rome to Paris", "RoHS compliance of
+dsPIC33") preload the right tools. Missed before translation, and left to load_tools: requests in Italian
+("voli da Catania a Milano"), and part numbers the tool texts don't
+mention ("is the PIC18F47Q10 in stock?"). These are 22
+hand-written requests, not a benchmark.
+
 ## Alternatives considered
 
 ### A model call that classifies the question first
@@ -578,6 +690,102 @@ Shelf overviews, web requests, and mixed-source requests. The web tool
 made HTTP requests to a local search fixture, and the mixed request
 searched documents first. These checks cover app integration and do not
 contribute to the live rollout sample.
+
+The [local versus hosted quality trial](../guide/11-benchmarks.md#local-versus-hosted-answer-quality)
+also tested a reasoning rule triggered by policy and eligibility wording.
+On new synthetic questions it left local quality unchanged and increased
+tail latency. Choosing a source and choosing how much the model should
+reason are separate decisions. The rollout still measures source choice
+and real elapsed time in the running app.
+
+The local and hosted models each reached the expected first source in all
+four [Agent loop sandbox cases](../guide/11-benchmarks.md#agent-loop-comparison).
+Median finished-answer time was 10.20 seconds locally and 3.41 seconds on
+the hosted model. Both used the running router with a fictional Shelf and
+replayed search evidence. The result supports tool and source selection
+across providers and leaves the live rollout gates pending.
+
+A later synthetic holdout exposed two mixed-source questions where the
+router recognized the explicit web intent and missed an owned field
+manual. Policy 5 recognizes named field, operations, reference, training,
+and user manuals and handbooks in possessive references. In targeted
+reruns, both mixed questions started with a document search and a web
+search, and the answer that had missed the manual's threshold used both
+figures. The archive replay remained at 111/116 correct first sources
+under the design's scoring rule. Policy 5 still needs live results.
+
+For scripted HTTP validation, create an automation endpoint with
+`POST /chat` and `GET /chats/{id}`. Set `RR_ENDPOINT` and
+`RR_ENDPOINT_TOKEN`, then run `node scripts/eval-agent-http.mjs <cases.json>`.
+Each case has `id` and `query`, and can check the first `source`, the
+tools called and their arguments, the answer's words, language and time
+(the checks are listed in the [benchmark guide](../guide/11-benchmarks.md#agent-task-suite)).
+A `thread` name groups follow-ups into one chat. The runner reads the
+saved answer through the endpoint, deletes its test chats when the
+endpoint grants `DELETE /chats/{id}`, and exits with an error on
+mismatches. Run synthetic cases on a disposable instance to
+keep the live rollout sample representative of ordinary use.
+
+Grant `GET /agent-routing` to an endpoint for read-only rollout reports.
+It returns counts by policy, or route and timing fields for selected
+assistant message IDs, without returning prompts, answers, or tool
+arguments. With `RR_ENDPOINT` and `RR_ENDPOINT_TOKEN` set, run
+`npm run eval:routing -- <labels.json> --observed --http`. Labels stay
+in the caller's file and the report uses the running server's policy.
+Add `--require-gates` to make the evaluator exit unsuccessfully whenever a
+gate fails or lacks data. The missed document lookup gate includes mixed
+questions. Starting with the web can pass first-source accuracy, but the
+turn must still search the Shelf to pass the document lookup check.
+
+The December 15 local deployment verified that a temporary scoped token
+returned the same baseline as the database report, with 23 of 31 correct
+first sources and a median of 46.32 seconds. Revoking the token ended
+access. The endpoint reported 22 policy 5 turns and zero policy 6 turns.
+
+The December 15 HTTP smoke test created and revoked a scoped endpoint on
+a disposable Docker instance. It uploaded and downloaded a fictional
+guide and completed direct, Shelf, web, and mixed-source Agent turns.
+All four saved policy 5 and the expected first source. The web requests
+used a local search fixture, and the synthetic turns were kept outside
+the live pilot database.
+
+Later on December 15, the live pilot contained 22 routed turns. Eighteen
+received labels before their tool histories were reviewed. Three had
+ambiguous source intent and one was a repeated question. Policy 5 reached
+a correct first source on 15/18 turns (83.3%), made zero unnecessary
+lookups on four direct tasks, and missed one of eight document lookups.
+Median finished-answer time was 47.76 seconds versus 46.32 seconds on
+the 31 baseline turns. The accuracy, missed-document, and latency targets
+remain open. The three misses were a document follow-up that went to the
+web, a web-only clarification that also searched the Shelf, and a current
+compatibility question that went unanswered by any lookup.
+
+The live cohorts had different mixes of work. Direct requests accounted
+for 18/31 baseline turns and 4/18 policy 5 turns. By expected source,
+baseline and policy 5 medians were 61.21 and 45.83 seconds for documents,
+53.07 and 57.92 seconds for web, and 37.15 and 23.26 seconds for direct
+requests. These unpaired breakdowns give context for the overall median.
+They leave the live latency acceptance criterion unchanged.
+
+Policy 6 carries forward actual Shelf evidence for a dependent follow-up,
+treats an explicit web-only clarification as a new source choice, and
+recognizes current software version and support questions. It uses saved
+evidence and the user's wording without an added classifier call. Five
+fictional turns through the automation endpoint reproduced the three
+failure patterns and set up their preceding turns. All five saved the
+expected first source and returned the expected facts. The 116-question
+archive stayed at 111 correct first sources. Policy 5 live measurements
+remain the evidence for the earlier revision, and policy 6 needs its own
+live measurements.
+
+A paired local replay of the three known policy 5 misses reused their
+real conversation history and the original evidence where available.
+Policy 6 reached the expected first source on all three turns, compared
+with one of three with routing off. Both arms finished all three answers.
+Median finished-answer time was 30.40 seconds versus 36.87 seconds with
+routing off. This is a targeted replay. The compatibility question had
+no saved web evidence, so that case verifies tool selection, with live
+answer quality and search time still unmeasured.
 
 ## Appendix: the patterns as tested
 

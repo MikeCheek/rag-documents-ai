@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, X } from "lucide-react";
 import type { ModelToolCheck } from "@/types";
+import { MODEL_CHANGED_EVENT } from "./ModelSwitch";
 
 const DISMISS_KEY_PREFIX = "reading-room:model-warning-dismissed:";
 
@@ -12,7 +13,7 @@ export function AgentModelWarning() {
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
-    fetch("/api/agent-model-check")
+    const load = () => fetch("/api/agent-model-check")
       .then((res) => res.json())
       .then((json: ModelToolCheck) => {
         if (!json?.modelId) return;
@@ -22,6 +23,10 @@ export function AgentModelWarning() {
         );
       })
       .catch(() => {});
+    void load();
+    // The model switch in the composer changed the model: check the new one.
+    window.addEventListener(MODEL_CHANGED_EVENT, load);
+    return () => window.removeEventListener(MODEL_CHANGED_EVENT, load);
   }, []);
 
   if (!check || dismissed) return null;

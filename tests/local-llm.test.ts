@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/settings/local-llm/test/route";
 import { getAgentModel, getLlmClient } from "@/lib/rag/clients";
+import { resetLocalHealth } from "@/lib/rag/local-queue";
 
 const settings = {
   localLlm: { baseUrl: "http://localhost:3500/v1", model: "local-model" },
@@ -34,6 +35,7 @@ it("streams chat and Agent replies from the configured local endpoint without an
     })
   );
   vi.stubGlobal("fetch", fetchMock);
+  resetLocalHealth();
 
   const stream = await getLlmClient(settings).chat.completions.create({
     model: settings.localLlm.model,
@@ -47,16 +49,19 @@ it("streams chat and Agent replies from the configured local endpoint without an
   const agent = streamText({ model: getAgentModel(settings), prompt: "Hello" });
   expect(await agent.text).toBe("Local answer");
 
-  expect(fetchMock).toHaveBeenCalledTimes(2);
-  for (const [url, init] of fetchMock.mock.calls) {
+  // One health check first (…/v1/models), then trusted for the next requests.
+  expect(String(fetchMock.mock.calls[0][0])).toBe("http://localhost:3500/v1/models");
+  const calls = fetchMock.mock.calls.filter(([url]) => !String(url).endsWith("/models"));
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  for (const [url, init] of calls) {
     expect(String(url)).toBe("http://localhost:3500/v1/chat/completions");
     expect(init.redirect).toBe("error");
     expect(JSON.parse(String(init.body))).toMatchObject({ model: "local-model", stream: true });
   }
-  expect(JSON.parse(String(fetchMock.mock.calls[1][1].body))).not.toHaveProperty("chat_template_kwargs");
+  expect(JSON.parse(String(calls[1][1].body))).not.toHaveProperty("chat_template_kwargs");
   const lookup = streamText({ model: getAgentModel(settings, { skipLocalThinking: true }), prompt: "Search the web" });
   expect(await lookup.text).toBe("Local answer");
-  expect(JSON.parse(String(fetchMock.mock.calls[2][1].body))).toMatchObject({
+  expect(JSON.parse(String(fetchMock.mock.calls[3][1].body))).toMatchObject({
     chat_template_kwargs: { enable_thinking: false },
   });
 });

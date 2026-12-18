@@ -31,6 +31,7 @@ export async function getSettings(): Promise<AppSettings> {
       agentMaxSteps: row.agentMaxSteps,
       openrouterModel: row.openrouterModel,
       localLlm: row.localLlm,
+      localLlmSaved: row.localLlmSaved ?? row.localLlm ?? null,
       searxngBaseUrl: row.searxngBaseUrl,
       whisperModel: row.whisperModel,
       followUps: row.followUps,
@@ -100,6 +101,13 @@ export async function updateSettings(patch: Partial<AppSettings>): Promise<AppSe
 
   const db = getDb();
   const current = await getSettings();
+
+  // Setting up a local model also remembers it for the switch in the chat;
+  // switching to OpenRouter (null) keeps the one in use.
+  if (patch.localLlm) patch.localLlmSaved = patch.localLlm;
+  else if (patch.localLlm === null && (current.localLlm || current.localLlmSaved)) {
+    patch.localLlmSaved = current.localLlm ?? current.localLlmSaved;
+  }
   const next = { ...current, ...patch };
 
   const [row] = await db

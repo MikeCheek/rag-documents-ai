@@ -1,0 +1,115 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import Link from "next/link";
+import { BookOpen, FileText } from "lucide-react";
+import type { Source } from "@/types";
+import { cn, formatPages } from "@/lib/utils";
+
+/**
+ * An answer's cited passages as cards, most relevant first: the Passages
+ * tab of the sources panel (components/DocumentPanel.tsx).
+ */
+export function PassageList({
+  sources,
+  rerankMethod,
+  activeIndex,
+  onShow,
+}: {
+  sources: Source[];
+  rerankMethod?: string | null;
+  activeIndex: number | null;
+  onShow: (index: number) => void;
+}) {
+  const refs = useRef<(HTMLDivElement | null)[]>([]);
+
+  useEffect(() => {
+    if (activeIndex === null) return;
+    refs.current[activeIndex]?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [activeIndex]);
+
+  const methodLabel =
+    rerankMethod === "cohere"
+      ? "reranked by Cohere"
+      : rerankMethod === "bm25"
+      ? "reranked locally (BM25)"
+      : "ordered by similarity";
+
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-xs text-paper-400">
+        {sources.length} passage{sources.length === 1 ? "" : "s"}, {methodLabel}
+      </p>
+      {sources.map((s, i) => (
+        <div
+          key={s.chunkId}
+          ref={(el) => {
+            refs.current[i] = el;
+          }}
+          className={cn(
+            "rounded-md border p-4 transition-colors",
+            activeIndex === i ? "border-brass-400/70 bg-ink-700" : "border-ink-600 bg-ink-800"
+          )}
+        >
+          <div className="flex items-center gap-2 mb-2">
+            <span className="flex items-center justify-center h-5 w-5 rounded-full border border-brass-400/60 text-brass-300 text-[11px] font-mono shrink-0">
+              {i + 1}
+            </span>
+            <p className="text-sm font-medium text-paper-200 truncate">{s.documentName}</p>
+            {formatPages(s.pageStart, s.pageEnd) && (
+              <span className="text-[11px] font-mono text-paper-400 shrink-0">{formatPages(s.pageStart, s.pageEnd)}</span>
+            )}
+          </div>
+          <p className="text-sm text-paper-300 leading-relaxed line-clamp-6">{s.content}</p>
+          <div className="mt-2 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => onShow(i)}
+              className="inline-flex items-center gap-1 text-xs text-brass-300 hover:text-brass-200 transition-colors"
+              title="Show this passage highlighted in its document"
+            >
+              <FileText size={12} /> Show in document
+            </button>
+            <Link
+              href={readerLink(s)}
+              target="_blank"
+              className="inline-flex items-center gap-1 text-xs text-paper-400 hover:text-brass-300 transition-colors"
+              title="Read this passage in the full reader, in a new tab"
+            >
+              <BookOpen size={12} /> Reader
+            </Link>
+          </div>
+          <div className="mt-3 flex items-center gap-2">
+            <div className="h-1 flex-1 rounded-full bg-ink-600 overflow-hidden">
+              <div
+                className="h-full bg-teal-500"
+                style={{ width: `${Math.round(Math.min(1, Math.max(0, s.relevanceScore)) * 100)}%` }}
+              />
+            </div>
+            <span className="text-[11px] font-mono text-paper-400">
+              {Math.round(Math.min(1, Math.max(0, s.relevanceScore)) * 100)}%
+            </span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The reader, at a cited passage. Besides its number, the link carries a
+ * few words from the passage: a document split again later
+ * (lib/rag/rechunk.ts) has other passage numbers, and the reader finds the
+ * passage by its words instead.
+ */
+export function readerLink(s: { documentId: string; chunkIndex?: number | null; content: string }) {
+  const params = new URLSearchParams();
+  if (typeof s.chunkIndex === "number") params.set("chunk", String(s.chunkIndex));
+  const words = s.content.split(/\s+/).filter(Boolean);
+  // From the middle: a passage's start repeats the end of the one before.
+  const mid = Math.floor(words.length / 2);
+  const near = words.slice(Math.max(0, mid - 4), mid + 4).join(" ");
+  if (near) params.set("near", near);
+  const query = params.toString();
+  return `/shelf/${s.documentId}${query ? `?${query}` : ""}`;
+}

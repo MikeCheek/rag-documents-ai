@@ -52,7 +52,9 @@ ALTER TABLE chat_messages
     ADD COLUMN IF NOT EXISTS web_sources jsonb,
     ADD COLUMN IF NOT EXISTS retrieval_check jsonb,
     ADD COLUMN IF NOT EXISTS follow_ups jsonb,
-    ADD COLUMN IF NOT EXISTS attachment jsonb;
+    ADD COLUMN IF NOT EXISTS attachment jsonb,
+    ADD COLUMN IF NOT EXISTS files jsonb,
+    ADD COLUMN IF NOT EXISTS energy jsonb;
 
 ALTER TABLE agent_tools ADD COLUMN IF NOT EXISTS connection_id uuid
     REFERENCES api_connections(id) ON DELETE CASCADE;
@@ -60,6 +62,8 @@ ALTER TABLE agent_tools ADD COLUMN IF NOT EXISTS connection_id uuid
 ALTER TABLE settings
     ADD COLUMN IF NOT EXISTS whisper_model text NOT NULL DEFAULT 'Xenova/whisper-tiny.en',
     ADD COLUMN IF NOT EXISTS local_llm jsonb,
+    ADD COLUMN IF NOT EXISTS local_llm_saved jsonb,
+    ADD COLUMN IF NOT EXISTS energy jsonb,
     ADD COLUMN IF NOT EXISTS timezone text,
     ADD COLUMN IF NOT EXISTS follow_ups boolean NOT NULL DEFAULT true,
     ADD COLUMN IF NOT EXISTS vision_model text NOT NULL DEFAULT 'meta/muse-ember-1.1:free',

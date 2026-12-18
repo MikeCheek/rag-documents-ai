@@ -95,6 +95,24 @@ def retrieval():
     save(fig, "embedding-retrieval.png")
 
 
+def quality_comparison():
+    data = json.loads((ROOT / "model-quality.json").read_text(encoding="utf-8"))
+    profiles = data["profiles"]
+    cases = data["cases"]
+    fig, axes = figure("Local and hosted model quality", f"{cases} synthetic cases · matched questions and mock tools · {data['date']}", 3, 14)
+    for index, (field, title, unit, limit) in enumerate([
+        ("substantive_correct", "Substantive accuracy", "cases correct", cases * 1.20),
+        ("strict_pass", "Strict pass", "cases passed", cases * 1.20),
+        ("median_seconds", "Median response", "seconds", None),
+    ]):
+        labels = [profile["label"] if index == 0 else "" for profile in profiles]
+        formatter = (lambda value: f"{value}/{cases}") if index < 2 else (lambda value: f"{value:.2f}")
+        bars(axes[index], [profile[field] for profile in profiles], labels, title, unit,
+             PALETTE[:len(profiles)], limit, label_format=formatter)
+    save(fig, "model-quality-latency.png")
+
+
 if __name__ == "__main__":
     local_models()
     retrieval()
+    quality_comparison()

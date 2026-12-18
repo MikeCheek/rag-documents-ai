@@ -5,6 +5,7 @@ import { UploadCloud } from "lucide-react";
 import type { DocumentRecord } from "@/types";
 import { PipelineStatus } from "./PipelineStatus";
 import { cn } from "@/lib/utils";
+import { ATTACH_ACCEPT } from "./AttachFiles";
 
 type InFlightStage = { stage: string; detail?: string } | null;
 
@@ -98,11 +99,11 @@ export function UploadZone({
         <p className="text-sm text-paper-300">
           <span className="text-brass-300">Choose files</span> or drop them here
         </p>
-        <p className="text-xs text-paper-400">PDF, DOCX, TXT, MD, CSV, images</p>
+        <p className="text-xs text-paper-400">PDF, DOCX, XLSX, text and code files, images</p>
         <input
           type="file"
           multiple
-          accept=".pdf,.docx,.txt,.md,.markdown,.csv,.png,.jpg,.jpeg,.webp"
+          accept={ATTACH_ACCEPT}
           className="hidden"
           onChange={(e) => {
             if (e.target.files) upload(e.target.files);

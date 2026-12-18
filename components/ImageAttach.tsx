@@ -3,12 +3,11 @@
 // Attaching an image to a chat question. The server has a vision model
 // describe it (lib/rag/vision.ts); the answer comes from the usual model.
 
-import { useEffect, useRef, useState } from "react";
-import { Clock, ImagePlus, Image as ImageIcon, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Clock, Image as ImageIcon, X } from "lucide-react";
 
 export type PendingImage = { name: string; mimeType: string; dataUrl: string };
 
-const ACCEPT = "image/png,image/jpeg,image/webp";
 const MAX_SIDE = 2048;
 const RESIZE_OVER_BYTES = 3 * 1024 * 1024;
 
@@ -42,46 +41,6 @@ export async function readImageFile(file: File): Promise<PendingImage | string> 
   canvas.height = Math.round(img.naturalHeight * scale);
   canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
   return { name: name.replace(/\.\w+$/, "") + ".jpg", mimeType: "image/jpeg", dataUrl: canvas.toDataURL("image/jpeg", 0.85) };
-}
-
-export function AttachImageButton({
-  disabled,
-  onPick,
-  onError,
-}: {
-  disabled?: boolean;
-  onPick: (image: PendingImage) => void;
-  onError: (message: string) => void;
-}) {
-  const inputRef = useRef<HTMLInputElement>(null);
-  return (
-    <>
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => inputRef.current?.click()}
-        className="flex items-center justify-center h-9 w-9 sm:h-8 sm:w-8 rounded-full text-paper-400 hover:text-paper-200 hover:bg-ink-700 disabled:opacity-40 transition-colors shrink-0"
-        aria-label="Attach an image"
-        title="Attach an image"
-      >
-        <ImagePlus size={17} />
-      </button>
-      <input
-        ref={inputRef}
-        type="file"
-        accept={ACCEPT}
-        className="hidden"
-        onChange={async (e) => {
-          const file = e.target.files?.[0];
-          e.target.value = "";
-          if (!file) return;
-          const result = await readImageFile(file);
-          if (typeof result === "string") onError(result);
-          else onPick(result);
-        }}
-      />
-    </>
-  );
 }
 
 /** The image waiting in the composer, with a button to remove it. */

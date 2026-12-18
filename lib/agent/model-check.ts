@@ -67,7 +67,7 @@ export async function listFreeModels(): Promise<FreeModelInfo[]> {
   const models = await fetchModels();
   return models
     .filter(isFreeModel)
-    .map((m) => ({ id: m.id, name: m.name ?? m.id, supportsTools: supportsTools(m) }))
+    .map((m) => ({ id: m.id, name: m.name ?? m.id, supportsTools: supportsTools(m), contextTokens: m.context_length ?? null }))
     .sort((a, b) => {
       if (a.supportsTools !== b.supportsTools) return a.supportsTools ? -1 : 1;
       return a.name.localeCompare(b.name);

@@ -14,3 +14,6 @@ eval/cache/
 
 # Database dumps (scripts/backup-db.sh)
 backups/
+
+# Langfuse's generated passwords (npm run langfuse:setup)
+langfuse/.env

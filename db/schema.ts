@@ -1,8 +1,10 @@
 import {
   date,
   customType,
+  doublePrecision,
   index,
   pgTable,
+  primaryKey,
   serial,
   text,
   integer,
@@ -12,6 +14,13 @@ import {
   vector,
   uuid,
 } from "drizzle-orm/pg-core";
+
+export const automationEndpointsTable = pgTable("automation_endpoints", {
+  slug: text("slug").primaryKey(),
+  tokenDigest: text("token_digest").notNull(),
+  operations: text("operations").array().notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
 
 // One row per uploaded source document (the original file).
 export const documentsTable = pgTable("documents", {
@@ -154,6 +163,48 @@ export const chunksTable = pgTable(
 
 // One row per call made to an external (or local) AI service, so the
 // dashboard can show usage against each provider's free-tier limits.
+// Energy profiling (lib/energy): one row per measured piece of work.
+/**
+ * Files attached to chat questions (lib/rag/attachments.ts): the original
+ * bytes, for the Python sandbox, and the whole text. `chatId` is set when
+ * the question is sent; files never sent are deleted after a day.
+ */
+export const chatAttachmentsTable = pgTable("chat_attachments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  chatId: uuid("chat_id").references(() => chatsTable.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  mimeType: text("mime_type").notNull(),
+  sizeBytes: integer("size_bytes").notNull(),
+  data: bytea("data").notNull(),
+  text: text("text").notNull(),
+  chars: integer("chars").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+/** Passages of a long attached file, embedded the first time it's searched. */
+export const chatAttachmentChunksTable = pgTable(
+  "chat_attachment_chunks",
+  {
+    attachmentId: uuid("attachment_id").notNull().references(() => chatAttachmentsTable.id, { onDelete: "cascade" }),
+    chunkIndex: integer("chunk_index").notNull(),
+    start: integer("start").notNull(),
+    content: text("content").notNull(),
+    embedding: vector("embedding", { dimensions: 384 }).notNull(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.attachmentId, t.chunkIndex] }) })
+);
+
+export const energySamplesTable = pgTable("energy_samples", {
+  id: serial("id").primaryKey(),
+  source: text("source").notNull(), // "local_model" | "cloud_model" | "app"
+  activity: text("activity").notNull(), // "agent" | "chat" | "documents" | … (lib/energy/context.ts)
+  durationMs: integer("duration_ms"), // local model: how long the server was busy
+  cpuMs: integer("cpu_ms"), // app: CPU time used
+  tokens: integer("tokens"), // cloud model: tokens processed
+  energyWh: doublePrecision("energy_wh").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export const apiCallsTable = pgTable("api_calls", {
   id: serial("id").primaryKey(),
   provider: text("provider").notNull(), // "openrouter" | "cohere" | "local"
@@ -208,6 +259,8 @@ export const chatMessagesTable = pgTable(
     retrievalCheck: jsonb("retrieval_check"), // RetrievalCheck | null — RAG mode, lib/rag/sufficiency.ts
     followUps: jsonb("follow_ups").$type<string[]>(), // suggested next questions, lib/rag/follow-ups.ts
     attachment: jsonb("attachment").$type<{ name: string; description: string }>(), // an image attached to a question
+    files: jsonb("files").$type<import("@/lib/rag/attachments").ChatFile[]>(), // other files attached to a question, with their text (lib/rag/attachments.ts)
+    energy: jsonb("energy").$type<{ wh: number; co2g: number }>(), // assistant: energy measured for this turn (lib/energy)
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => ({
@@ -325,6 +378,11 @@ export const settingsTable = pgTable("settings", {
   agentMaxSteps: integer("agent_max_steps").notNull().default(6),
   openrouterModel: text("openrouter_model").notNull().default("openrouter/free"),
   localLlm: jsonb("local_llm").$type<{ baseUrl: string; model: string }>(),
+  // The last local model set up, kept while OpenRouter is in use, so the
+  // switch in the chat can go back to it (localLlm null = OpenRouter).
+  localLlmSaved: jsonb("local_llm_saved").$type<{ baseUrl: string; model: string }>(),
+  // Power assumptions for the energy profile (lib/energy/assumptions.ts).
+  energy: jsonb("energy").$type<Partial<import("@/lib/energy/assumptions").EnergyAssumptions>>(),
   searxngBaseUrl: text("searxng_base_url"), // null = web search not configured/offered
   // Which Whisper variant the mic button loads for local speech-to-text —
   // a server-side setting like openrouterModel, not a browser preference,

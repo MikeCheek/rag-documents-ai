@@ -87,8 +87,33 @@ export async function generateEmbeddings(
   return results;
 }
 
-/** Embeds a search query (with the model's query prefix). */
+/**
+ * Recent query embeddings, newest last (a Map keeps insertion order). One
+ * agent turn embeds the same question several times (router, Shelf check,
+ * tool matching, search_documents), and follow-ups repeat it: a hit skips
+ * a forward pass. Keyed by model, so switching models never reuses a vector.
+ */
+const QUERY_CACHE_SIZE = 200;
+const queryCache = new Map<string, Promise<number[]>>();
+
+/** Embeds a search query (with the model's query prefix), cached. */
 export async function generateEmbedding(text: string): Promise<number[]> {
-  const [embedding] = await generateEmbeddings([text], "query");
-  return embedding;
+  const key = `${currentEmbeddingModel()}\u0000${text}`;
+  const hit = queryCache.get(key);
+  if (hit) {
+    queryCache.delete(key);
+    queryCache.set(key, hit);
+    return hit;
+  }
+  const pending = generateEmbeddings([text], "query").then(([embedding]) => embedding);
+  queryCache.set(key, pending);
+  // A failed embedding isn't kept, so the next call tries again.
+  pending.catch(() => queryCache.delete(key));
+  while (queryCache.size > QUERY_CACHE_SIZE) queryCache.delete(queryCache.keys().next().value as string);
+  return pending;
+}
+
+/** For tests. */
+export function clearQueryEmbeddingCache() {
+  queryCache.clear();
 }

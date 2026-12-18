@@ -1,9 +1,11 @@
+import { publicFiles } from "@/lib/rag/attachments";
 import { NextRequest, NextResponse } from "next/server";
 import { isUuid } from "@/lib/utils";
 import { and, asc, eq } from "drizzle-orm";
 import { getDb, chatsTable, chatMessagesTable } from "@/db";
 import { getContextUsage } from "@/lib/rag/chats";
 import { getSettings } from "@/lib/rag/settings";
+import { readJson } from "@/lib/http/read-json";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,7 +43,8 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
         createdAt: chat.createdAt,
         updatedAt: chat.updatedAt,
       },
-      messages,
+      // Attached files go without their text: the chat shows their names.
+      messages: messages.map((m) => (m.files ? { ...m, files: publicFiles(m.files) } : m)),
       // For the context gauge; a chat still loads if this can't be measured.
       context: await getSettings()
         .then((settings) => getContextUsage(params.id, settings))
@@ -57,7 +60,8 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   try {
-    const body = await req.json();
+    const body = await readJson(req);
+    if (body instanceof Response) return body;
     const patch: { title?: string; pinned?: boolean } = {};
 
     if (typeof body?.title === "string") {

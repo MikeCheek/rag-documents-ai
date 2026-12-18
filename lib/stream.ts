@@ -6,6 +6,8 @@ export type StreamEvent =
   | { type: "stage"; stage: string; detail?: string }
   | { type: "token"; content: string }
   | { type: "token_reset" }
+  /** Agent mode: this turn's trace in Langfuse (lib/tracing.ts). */
+  | { type: "trace"; url: string }
   | { type: "citation_check"; citationCheck: unknown }
   | { type: "sources"; sources: unknown[]; rerankMethod: string | null }
   | { type: "agent_step"; step: unknown }
@@ -17,7 +19,7 @@ export type StreamEvent =
   | { type: "chat"; chat: unknown }
   | { type: "context"; context: unknown }
   // messageId: the saved answer; followUps: ask /api/chats/[id]/follow-ups for it.
-  | { type: "done"; messageId?: number; followUps?: boolean }
+  | { type: "done"; messageId?: number; followUps?: boolean; energy?: { wh: number; co2g: number } | null }
   | { type: "error"; message: string };
 
 export function createEventStream() {

@@ -17,10 +17,21 @@ describe("agent source routing", () => {
     ["What's the price today?", "web"],
     ["Quanto costa oggi?", "web"],
     ["What does my paper conclude?", "docs"],
+    ["Does my Harbor field manual specify a badge replacement fee?", "docs"],
+    ["Compare my field manual with the latest findings on the web", "both"],
+    ["Find the latest recalls for my manual gearbox", "web"],
     ["Cosa conclude questo articolo?", "docs"],
     ["Explain monads", "unsure"],
     ["Spiega le monadi", "unsure"],
+    ["Use the calculator on the expression `2 +* 3` exactly as written, and tell me what happened.", "none"],
+    ["Run Python to plot a sine wave", "none"],
+    ["Usa la calcolatrice per 17% di 2340", "none"],
   ] as const)("routes %s to %s", (query, expected) => expect(route(query)).toBe(expected));
+
+  it("starts with a built-in tool the request names, even with a close passage", () => {
+    expect(route("Use the calculator on `2 +* 3`", { topSimilarity: 0.95 })).toBe("none");
+    expect(route("Use the calculator on the totals in my invoice", { topSimilarity: 0.95 })).toBe("docs");
+  });
 
   it("uses the calibrated similarity, with a higher bar for pairing current facts with documents", () => {
     expect(route("Explain monads", { topSimilarity: 0.878 })).toBe("unsure");
@@ -89,6 +100,23 @@ describe("agent source routing", () => {
     expect(route("Translate that into Italian", { previousQuestion })).toBe("none");
     expect(routingText("Capital of France?", previousQuestion)).toBe("Capital of France?");
     expect(routingText("What is the capital of France?", previousQuestion)).toBe("What is the capital of France?");
+  });
+
+  it("keeps an evidence-backed document follow-up on the Shelf", () => {
+    const previousQuestion = "Which baseline did the Sparrow tracking experiment use?";
+    const previousDocumentEvidence = true;
+    expect(route("What was its main result?", { previousQuestion, previousDocumentEvidence, topSimilarity: 0.81 })).toBe("docs");
+    expect(routingText("What was its main result?", previousQuestion)).toContain(previousQuestion);
+    expect(route("What was its main result?", { previousQuestion, topSimilarity: 0.81 })).toBe("unsure");
+    expect(route("Explain monads", { previousQuestion, previousDocumentEvidence })).toBe("unsure");
+  });
+
+  it("lets explicit web-only clarifications change source and recognizes current compatibility and versions", () => {
+    const previousQuestion = "Look for this paper on Skylark migration.";
+    expect(route("Look online for it", { previousQuestion, previousDocumentEvidence: true })).toBe("web");
+    expect(route("Compare this paper with the latest findings on the web", { previousQuestion })).toBe("both");
+    expect(route("Check whether Orbit Desk still supports the standard camera driver.")).toBe("web");
+    expect(route("What is the current Node.js LTS version?")).toBe("web");
   });
 
   it("covers the documented false positives and leaves ambiguous recency to the agent", () => {

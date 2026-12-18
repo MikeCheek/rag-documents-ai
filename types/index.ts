@@ -61,10 +61,26 @@ export type { CitationCheck, CitationIssue } from "@/lib/rag/citation-check";
 import type { CitationCheck } from "@/lib/rag/citation-check";
 
 export type AgentStep =
-  | { type: "message"; content: string }
+  /**
+   * A note. With byModel, text the model wrote before calling tools: shown
+   * as part of the answer, between the rounds of activity. Without it, a
+   * note from the app (Shelf check, loaded tools, a failure diagnosis).
+   */
+  | { type: "message"; content: string; byModel?: boolean }
   /** The model's own reasoning for one round (Deep thinking / Deep research). */
   | { type: "reasoning"; content: string }
   | { type: "tool_call"; id: string; name: string; arguments: Record<string, unknown> }
+  /**
+   * A call to a tool that changes something, held until the user approves
+   * it with the buttons under the answer. Approving makes exactly this call.
+   */
+  | {
+      type: "approval";
+      id: string;
+      name: string;
+      arguments: Record<string, unknown>;
+      status: "pending" | "approved" | "declined";
+    }
   | {
       type: "tool_result";
       id: string;
@@ -91,8 +107,12 @@ export type ChatMessage = {
   followUpsLoading?: boolean;
   /** An image attached to this question: its name, and on the client a preview. */
   attachment?: MessageAttachment | null;
+  /** Other files attached to this question (their names; the text stays on the server). */
+  files?: SentFile[] | null;
   rerankMethod?: RerankResultMethod | string;
   agentSteps?: AgentStep[];
+  /** Electricity measured for this answer's turn and its CO₂ (lib/energy). */
+  energy?: { wh: number; co2g: number } | null;
   /** Reasoning streaming in for the current round; cleared when the round ends. */
   liveReasoning?: string;
   apiCallCount?: number;
@@ -178,6 +198,8 @@ export type AppSettings = AppLimits & {
   rerankMethod: RerankMode;
   openrouterModel: string;
   localLlm: { baseUrl: string; model: string } | null;
+  /** The last local model set up, kept while OpenRouter is in use (the chat's model switch). */
+  localLlmSaved?: { baseUrl: string; model: string } | null;
   searxngBaseUrl: string | null;
   whisperModel: string;
   /** Suggest follow-up questions under answers: one short extra call each. */
@@ -188,6 +210,16 @@ export type AppSettings = AppLimits & {
   notifyDocuments: boolean;
   notifyDaily: boolean;
   notifyHour: number;
+};
+
+/** A file attached to a question, as the chat shows it. */
+export type SentFile = {
+  name: string;
+  mimeType?: string;
+  chars: number;
+  truncated: boolean;
+  /** Set when the file was also added to the Shelf. */
+  documentId?: string | null;
 };
 
 export type MessageAttachment = {
@@ -205,6 +237,8 @@ export type MessageAttachment = {
 export type AgentOptions = {
   deepThinking: boolean;
   deepResearch: boolean;
+  /** This turn's trace in Langfuse, when tracing is on (lib/tracing.ts). */
+  traceUrl?: string;
   route?: {
     route: import("@/lib/agent/route").Route;
     topSimilarity: number | null;
@@ -302,6 +336,8 @@ export type StoredChatMessage = {
   retrievalCheck?: RetrievalCheck | null;
   followUps?: string[] | null;
   attachment?: { name: string; description: string } | null;
+  files?: SentFile[] | null;
+  energy?: { wh: number; co2g: number } | null;
   createdAt: string;
 };
 
@@ -372,7 +408,7 @@ export type McpServerRecord = {
   createdAt: string;
 };
 
-export type McpToolInfo = { name: string; description: string; enabled: boolean };
+export type McpToolInfo = { name: string; description: string; enabled: boolean; /** Runs only after the user approves. */ changesState?: boolean };
 
 export type DocumentScopeEntry = { id: string; name: string };
 
@@ -414,6 +450,8 @@ export type FreeModelInfo = {
   id: string;
   name: string;
   supportsTools: boolean;
+  /** Context window in tokens, when OpenRouter says. */
+  contextTokens?: number | null;
 };
 
 export type EmbeddingSpacePoint = {
@@ -457,4 +495,30 @@ export type ContextUsage = {
   summarized: boolean;
   /** Real prompt size of the last answer's request, from OpenRouter. */
   lastPromptTokens: number | null;
+};
+
+/** The energy profile in the Ledger (lib/energy/report.ts). Energy in watt-hours. */
+export type EnergyReport = {
+  days: number;
+  timeZone: string;
+  assumptions: {
+    localModelWatts: number;
+    cpuWatts: number;
+    cloudWhPer1kTokens: number;
+    gridGramsPerKwh: number;
+  };
+  /** The first measurement ever recorded, ISO; null before any. */
+  measuringSince: string | null;
+  totalWh: number;
+  bySource: { local_model: number; cloud_model: number; app: number };
+  /** One entry per day of the range, in the user's time zone, oldest first. */
+  daily: { day: string; local_model: number; cloud_model: number; app: number }[];
+  /** Largest first. */
+  activities: { activity: string; wh: number; bySource: Record<string, number> }[];
+  /** [weekday 0 = Monday][hour 0-23]. */
+  heatmap: number[][];
+  perAnswer: {
+    agent: { answers: number; wh: number | null };
+    chat: { answers: number; wh: number | null };
+  };
 };

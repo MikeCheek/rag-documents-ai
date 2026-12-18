@@ -7,8 +7,11 @@ from here.
 
 - Drop files on the upload area, or click **Choose files**. Several at once
   is fine.
-- **Formats**: PDF, Word (DOCX), plain text (TXT), Markdown (MD), CSV, and
-  images (PNG, JPG, WebP).
+- **Formats**: PDF, Word (DOCX), Excel (XLSX), plain text (TXT), Markdown
+  (MD), CSV, code and data files (Python, JavaScript, JSON, YAML, SQL, shell
+  scripts and others, read as text), and images (PNG, JPG, WebP). Each Excel sheet becomes a heading
+  and a table, with formulas as their computed values; up to 5,000 rows per
+  sheet. The older `.xls` format isn't read: save it as `.xlsx` first.
 - **Size**: up to 25 MB per file by default (`MAX_UPLOAD_MB` changes it).
 - During the upload only the text is read from the file, which takes
   seconds. Everything else happens in the background (below), so you can
@@ -151,8 +154,9 @@ app, at `/shelf/<id>`.
 - On a phone, the summary and topics fold behind **Show summary** so the
   text starts on the first screen.
 
-From a chat answer, **Read in document** in the Sources panel opens the
-reader scrolled to the cited passage, highlighted. These links include a
+From a chat answer, the Sources panel shows the cited passage highlighted
+in its document beside the chat, and **Reader** there opens this reader
+scrolled to the passage, highlighted. These links include a
 few words of the passage, so they still find the right spot after a
 document has been re-split.
 

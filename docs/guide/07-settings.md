@@ -18,6 +18,11 @@ end).
   model on the same computer), the exact **model ID**, and **Test
   connection**, which checks the server can stream a reply. See
   [Local models](08-local-models.md).
+- **Switching in the chat**: once a local model is set up, the model chip
+  next to the send button changes between **OpenRouter** and **Local** in
+  two clicks, and can pick another free OpenRouter model. It changes this same setting, for every
+  answer, summary and agent step, and keeps the local model's address and
+  ID while OpenRouter is in use.
 
 ### Query optimization
 
@@ -74,8 +79,9 @@ Today's extract with the review cards due, from a chosen hour. See
 
 ## Integrations
 
-API connections, OpenAPI import, custom tools and MCP servers. See
-[Integrations](06-integrations.md).
+API connections, OpenAPI import, custom tools, MCP servers, and automation
+endpoints (bearer tokens for scripts, with a development-only full-access
+option). See [Integrations](06-integrations.md).
 
 ## Memory
 

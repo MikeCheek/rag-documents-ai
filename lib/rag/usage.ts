@@ -1,3 +1,4 @@
+import { recordCloudCall } from "@/lib/energy/record";
 import { gte, inArray, sql } from "drizzle-orm";
 import { getDb, apiCallsTable, chunksTable } from "@/db";
 import { getSettings } from "./settings";
@@ -21,9 +22,13 @@ export async function logApiCall(
     | "review"
     | "daily_extract"
     | "follow_ups"
-    | "describe_image",
+    | "describe_image"
+    | "translate",
   options: { count?: number; tokensUsed?: number } = {}
 ) {
+  // The energy profile: cloud models by tokens (local ones are measured by
+  // how long the server is busy, in lib/rag/local-queue.ts).
+  if (provider === "openrouter") recordCloudCall(purpose, options.tokensUsed);
   try {
     const db = getDb();
     await db.insert(apiCallsTable).values({

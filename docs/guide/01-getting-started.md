@@ -1,8 +1,8 @@
 # Getting started
 
 The Reading Room is a private web app for asking questions about your own
-documents. You put files on the **Shelf** (PDF, Word, text, Markdown or
-CSV), and then ask questions in the **Chat**. Every answer cites the exact
+documents. You put files on the **Shelf** (PDF, Word, Excel, text, Markdown
+or CSV), and then ask questions in the **Chat**. Every answer cites the exact
 passages it used, with their document and page, so you can check it.
 
 This guide is the starting point. The other guides go into each part in
@@ -20,6 +20,7 @@ detail:
 | [Running and maintenance](09-running-and-maintenance.md) | Docker, backups, updates, phone access, troubleshooting |
 | [Today's extract, the Constellation and the Ledger](10-other-pages.md) | The daily passage, the 3D map, usage and timing |
 | [Benchmarks](11-benchmarks.md) | Measured retrieval quality and speed, and the hardware they were measured on |
+| [Architecture, languages and libraries](12-architecture.md) | How the app is built: languages, libraries, services, and where the code is |
 
 ## The pages
 
@@ -47,8 +48,9 @@ appears while background work (indexing, summaries) is running.
 2. Open **Chat** and type a question about the document. Press Enter to
    send (Shift+Enter for a new line).
 3. The answer streams in with numbered citations like `[1]`. Click one to
-   open the **Sources** panel at that passage, with its document, page and
-   relevance. **Read in document** opens the full document at that spot.
+   open the **Sources** panel beside the chat: the cited document, with
+   that passage highlighted. Other citation numbers at the top of the panel
+   move between passages.
 
 If you have several documents, **Search in** above the prompt box limits
 the question to some of them.
@@ -63,9 +65,11 @@ the question to some of them.
   remember things across chats, or call your own APIs. Use it for questions
   that need several steps or information beyond your documents.
 
-The mode is chosen per message, so one chat can mix both. The **+** button
-in the prompt box turns on **Deep thinking** or **Deep research** for one
-message; both run in Agent mode.
+The mode is chosen per message, so one chat can mix both. The **Tools**
+button in the prompt box attaches files and turns on **Deep thinking** or
+**Deep research** for one message; both deep modes run in Agent mode. The
+model chip next to the send button shows which model answers, and picks
+another.
 
 ## Asking about the app itself
 

@@ -9,10 +9,11 @@
 // unattended background work, and the cloud's free daily allowance is kept
 // for questions.
 
+import { withActivity } from "@/lib/energy/context";
 import { createHash } from "node:crypto";
 import { and, asc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { getDb, documentFilesTable, documentImagesTable, documentsTable, jobsTable } from "@/db";
-import { generateEmbeddings } from "./embeddings";
+import { generateEmbedding, generateEmbeddings } from "./embeddings";
 import { getSettings } from "./settings";
 import { describeImage, localVisionUrl } from "./vision";
 import { msSinceActivity } from "@/lib/activity";
@@ -194,7 +195,7 @@ export async function searchDocumentImages(
   query: string,
   { limit = 3, documentIds }: { limit?: number; documentIds?: string[] } = {}
 ): Promise<FoundImage[]> {
-  const [vector] = await generateEmbeddings([query], "query");
+  const vector = await generateEmbedding(query);
   const literal = `[${vector.join(",")}]`;
   const distance = sql<number>`${documentImagesTable.embedding} <=> ${literal}::vector`;
   const rows = await getDb()
@@ -344,7 +345,7 @@ export function startImageLoop(): void {
       }, 5_000);
       let worked = false;
       try {
-        worked = await runImageStep(controller.signal);
+        worked = await withActivity("images", () => runImageStep(controller.signal));
       } catch (err: any) {
         console.error("Document images: step failed:", err?.message ?? err);
       } finally {

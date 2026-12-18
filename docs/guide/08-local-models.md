@@ -21,6 +21,9 @@ hosted reranking, still use their configured services.
    connection**: it checks for streamed answer text or reasoning.
 5. If the server needs a key, set `LOCAL_LLM_API_KEY` in `.env.local`.
 
+After that, the model chip next to the send button changes between the
+two without opening Settings.
+
 **Agent mode** also needs the server to support tool calls, and a model
 whose chat template supports tools (Qwen 2.5/3, Llama 3.1+ and others).
 Recent llama.cpp versions use the model's chat template by default; older
@@ -57,12 +60,39 @@ reads fewer pages and leans on shortened results. RAG and short agent
 questions are fine at 8K; for agent and research work, 12K or more is
 better.
 
+## One request at a time
+
+llama.cpp's server (and Local AI Lab, which runs it) splits one context
+cache across its parallel slots. Two requests running together can then
+each run out of room, with "Context size has been exceeded", even though
+each fits the window on its own. The app sizes every request for the whole
+window, so it sends local requests one after another:
+
+- **Chat answers, agent steps, translations, follow-up questions,
+  summaries and Today's extract wait in one queue.** A request keeps its
+  place until its answer has finished streaming. While a summary runs, a
+  chat answer starts when the summary finishes, usually within seconds.
+- **If the server still reports that error before sending any output**,
+  for example because another program was using the same server, the app
+  waits a moment and sends the request once more. An error after output
+  has started is shown as it is.
+- **A health check comes first.** Before a request is sent, the app asks
+  the server for its model list (`/v1/models`, which the model server
+  answers itself). If it doesn't answer within 8 seconds, the request fails
+  at once with "The local model server … didn't answer", instead of a
+  timeout minutes later; "still loading the model" if it's starting up. A
+  passing check is trusted for 20 seconds. Local AI Lab's answer for a
+  model it stopped while idle ("Start the language model first") counts as
+  a pass: the request itself starts the model again.
+- **Image descriptions aren't queued**: Local AI Lab runs its vision model
+  as a separate engine, so they can't push chat requests out of the cache.
+
 ## Reasoning models
 
 Models such as Qwen3 and DeepSeek R1 think before answering. Their
 reasoning arrives in one of two formats, a separate `reasoning_content`
 field or `<think>…</think>` tags in the text, and the app reads both: it
-shows the reasoning in the **Thinking** panel and keeps it out of the
+shows the reasoning in the agent's activity panels and keeps it out of the
 answer. **Deep thinking** then uses the model's own reasoning instead of a
 separate review call.
 

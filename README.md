@@ -42,6 +42,9 @@ server, such as llama.cpp, LM Studio or Local AI Lab).
 - **Search in**: limit a question to some of your documents.
 - **Follow-up questions**: three suggested next questions under the latest
   answer, one click to ask.
+- **Files in questions**: attach PDFs, Word and Excel files, text or code
+  to a question (or drop or paste them); their text goes with it, cut to
+  fit the model, and **Add to Shelf** keeps a file for later questions.
 - **Images in questions**: attach or paste a picture. A vision model
   describes it with your question in mind (text word for word, chart
   values, labels), and the answer works from that, with any model,
@@ -103,13 +106,13 @@ document. The ✕ hides it until tomorrow.
 
 ![The + menu under the prompt bar with Deep thinking and Deep research](docs/screenshots/composer-modes.png)
 
-The **+** button in the prompt bar turns on one of two deep modes, for a
-single message. Both run in Agent mode, and a tag next to "Search in" shows
+The **Tools** button in the prompt bar (**Deep modes ›**) turns on one of
+two deep modes, for a single message. Both run in Agent mode, and a tag next to "Search in" shows
 which one is on.
 
 - **Deep thinking** reasons before answering and checks the answer against
   its sources. With a model that reasons (Qwen3, DeepSeek R1, gpt-oss…) the
-  reasoning streams live in the **Thinking** panel. With one that doesn't,
+  reasoning streams live in the agent's activity panels. With one that doesn't,
   it writes a draft, then reviews it in one extra call and fixes what the
   sources don't support. The answer is marked "reasoned" or "draft
   reviewed", and the menu says which one your model will do.
@@ -144,10 +147,21 @@ message, so one chat can mix both.
 
 Before its first step, the agent gets a **Shelf check**: a quick local
 search of your documents with their one-line summaries, so it knows
-whether to look there, on the web, or both. It costs no extra call.
+whether to look there, on the web, or both. It costs no extra call. Its
+instructions also give today's date in your time zone and the names of
+your documents.
 
-The model's tool calls show live in a **Thinking** panel and are saved with
-the answer. A per-turn limit on tool calls (default 6) keeps costs bounded.
+When your HTTP and MCP tools are too large to send on every round (one
+travel MCP server alone is 16,000 tokens), the agent gets a **tool
+catalog** instead: every tool's name and one-line summary. The tools your
+request matches are loaded before the first step, and the agent can load
+others with `load_tools`. A request in another language is translated to
+English for that match only; the answer stays in your language. See
+[Agent mode](docs/guide/03-agent-and-deep-modes.md#what-the-agent-knows-on-every-turn).
+
+The agent's answer shows its own words between rounds of tool calls,
+each round a collapsible panel with a live status ("Pondering… · Searching
+the web"), and all of it is saved with the answer. A per-turn limit on tool calls (default 6) keeps costs bounded.
 Pick a model that supports tool calling: Settings marks them, and a banner
 warns you when the current model doesn't.
 
@@ -182,7 +196,10 @@ Under **Method → Integrations**:
   placeholders, and parameters. A **Test** button runs one exactly as the
   agent would.
 - **MCP servers** over Streamable HTTP or SSE. You can switch individual
-  tools off.
+  tools off. Large servers are offered through a tool catalog, so they
+  never fill the model's context window.
+- **Automation endpoints**: a bearer token for scripts, limited to the app
+  actions you choose, or full access for local development only.
 
 ![Method → Integrations with a custom weather tool and an MCP server](docs/screenshots/integrations.png)
 
@@ -223,8 +240,8 @@ Click a document's icon to read it in the app, at `/shelf/<id>`:
   markers for PDFs. **Find in document** highlights every match.
 - **PDF view** and **Download** for files uploaded since originals were
   kept. Older documents open in the text view, with a note.
-- **Read in document** in the Sources panel opens the reader scrolled to
-  the cited passage, highlighted.
+- The Sources panel beside the chat shows the cited document with the
+  passage highlighted; **Reader** there opens the full reader at it.
 
 ### The Constellation: a map of meaning
 
@@ -299,6 +316,7 @@ The README is the overview. Each part of the app has its own guide in
 | [Running and maintenance](docs/guide/09-running-and-maintenance.md) | Docker, backups, updates, phone access, troubleshooting |
 | [Today's extract, the Constellation and the Ledger](docs/guide/10-other-pages.md) | The daily passage, the 3D map, usage and timing |
 | [Benchmarks](docs/guide/11-benchmarks.md) | Local model speed, retrieval quality, and the hardware and settings used |
+| [Architecture, languages and libraries](docs/guide/12-architecture.md) | The languages, every library and what it's for, the services, and where each part's code lives |
 
 **The guides are on your Shelf too.** When the app starts, it adds this
 README and every guide as documents named "Reading Room guide: …", so you
@@ -466,7 +484,7 @@ work survives restarts.
 flowchart TB
     subgraph up["When you upload"]
         direction LR
-        U["Upload"] --> X["Extract text<br/>PDF, DOCX, TXT, MD, CSV"] --> Q[("Job queue")]
+        U["Upload"] --> X["Extract text<br/>PDF, DOCX, XLSX, TXT, MD, CSV"] --> Q[("Job queue")]
     end
     subgraph bg["Background worker"]
         direction LR
@@ -529,6 +547,7 @@ sequenceDiagram
     participant T as Tools
     U->>A: Question
     A->>A: Shelf check: local search + document summaries
+    A->>A: Tool catalog: load the tools the request matches
     loop Until the model answers or hits the tool limit
         A->>M: Conversation + available tools
         M->>A: Tool calls
@@ -603,8 +622,14 @@ Ledger shows exact counts.
 ```bash
 npm test             # unit tests
 npm run typecheck
+npm run lint         # ESLint (Next.js rules)
 DATABASE_URL=postgresql://... npm run db:setup # initialize a dedicated test database
 TEST_DATABASE_URL=postgresql://... npm test   # also run the database integration tests
+# With the Docker database: a separate rag_test database, removed afterwards
+#   docker compose exec -T db psql -U rag -d rag -c "CREATE DATABASE rag_test"
+#   DATABASE_URL=postgresql://rag:rag@127.0.0.1:5433/rag_test npm run db:setup
+#   TEST_DATABASE_URL=postgresql://rag:rag@127.0.0.1:5433/rag_test npm test
+#   docker compose exec -T db psql -U rag -d rag -c "DROP DATABASE rag_test"
 npm run eval:generate   # writes eval/questions.json from your own documents (LLM)
 npm run eval            # retrieval quality: hit@1, hit@5, MRR for each settings combination
 npm run eval -- --check # also: does the retrieval check pass answerable questions and flag the rest?
@@ -632,5 +657,8 @@ only, at `127.0.0.1:5433`, so prefix any of these (or `npm run dev`) with
   The local Docker deployment runs separately.
 - **Next improvements** are in the [technical review](docs/design/next-improvements.md).
 
-**Built with** Next.js 14, Postgres + pgvector (Drizzle), transformers.js,
-tesseract.js, the Vercel AI SDK, OpenRouter, Mermaid, KaTeX and three.js.
+**Built with** TypeScript, Next.js 14, Postgres + pgvector (Drizzle),
+transformers.js, tesseract.js, the Vercel AI SDK, OpenRouter, Mermaid,
+KaTeX and three.js, plus a Python sandbox. Every library, what it's for,
+and the code layout are in
+[Architecture, languages and libraries](docs/guide/12-architecture.md).

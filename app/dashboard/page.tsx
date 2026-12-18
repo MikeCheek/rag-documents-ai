@@ -10,6 +10,7 @@ import { OpenRouterUsageCard, CohereUsageCard, LocalUsageCard } from "@/componen
 import { ChunkUsageGrid } from "@/components/dashboard/ChunkUsageGrid";
 import { ToolUsageGrid } from "@/components/dashboard/ToolUsageGrid";
 import { TimingCharts } from "@/components/dashboard/TimingCharts";
+import { EnergyProfile } from "@/components/dashboard/EnergyProfile";
 import { formatBytes } from "@/lib/utils";
 
 export default function DashboardPage() {
@@ -148,6 +149,11 @@ export default function DashboardPage() {
             <section>
               <h2 className="text-xs text-paper-400 mb-3">Tool usage (Agent mode)</h2>
               <ToolUsageGrid rows={data.toolUsage} />
+            </section>
+
+            <section>
+              <h2 className="text-xs text-paper-400 mb-3">Energy and CO₂</h2>
+              <EnergyProfile />
             </section>
 
             <section>

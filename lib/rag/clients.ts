@@ -5,10 +5,25 @@ import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { extractReasoningMiddleware, wrapLanguageModel } from "ai";
 import type { AppSettings } from "@/types";
 import { withReasoningContentAsReasoning } from "./think";
+import { serializedLocalFetch } from "./local-queue";
+import { currentEnergyContext, type EnergyContext } from "@/lib/energy/context";
+import { recordEnergy } from "@/lib/energy/record";
 
 type LlmSettings = Pick<AppSettings, "localLlm" | "openrouterModel">;
 
-const localFetch: typeof fetch = (input, init) => fetch(input, { ...init, redirect: "error" });
+// Every request to the local model goes through one queue, one at a time
+// (lib/rag/local-queue.ts): parallel requests share the server's KV cache
+// and can push each other out of it. It also checks that the server answers
+// before sending, so a stopped or stuck server fails in seconds.
+const localFetch: typeof fetch = serializedLocalFetch((input, init) => fetch(input, { ...init, redirect: "error" }), {
+  healthCheck: true,
+  // The energy profile: how long the server was busy, and for what.
+  captureContext: () => currentEnergyContext(),
+  onBusy: (ms, context) => {
+    const c = context as EnergyContext | undefined;
+    void recordEnergy({ source: "local_model", durationMs: ms }, c?.activity, c?.tally);
+  },
+});
 
 export function getLlmClient(settings: LlmSettings) {
   return settings.localLlm ? getLocalLlmClient(settings.localLlm) : getOpenRouter();
@@ -99,6 +114,10 @@ export function getAgentModel(settings: LlmSettings, options: AgentModelOptions 
     apiKey: process.env.LOCAL_LLM_API_KEY || "local",
     baseURL: reachableUrl(settings.localLlm.baseUrl),
     fetch: withReasoningContentAsReasoning(localFetch),
+    // "strict" only adds stream_options.include_usage: llama.cpp sends token
+    // counts on a streamed reply only when asked, and without them agent
+    // rounds log no tokens (usage log, Langfuse traces).
+    compatibility: "strict",
     ...(options.skipLocalThinking && { extraBody: { chat_template_kwargs: { enable_thinking: false } } }),
   }).chat(settings.localLlm.model, reasoningSettings);
   return wrapLanguageModel({ model: local, middleware: extractReasoningMiddleware({ tagName: "think" }) });

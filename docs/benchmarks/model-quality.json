@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-14",
+  "cases": 12,
+  "profiles": [
+    { "label": "Qwen3 8B · fast", "substantive_correct": 10, "strict_pass": 10, "median_seconds": 0.8515 },
+    { "label": "Nemotron 3.5 Lightning · remote", "substantive_correct": 11, "strict_pass": 7, "median_seconds": 0.501 },
+    { "label": "Qwen3 8B · reasoning", "substantive_correct": 12, "strict_pass": 8, "median_seconds": 10.1115 }
+  ]
+}

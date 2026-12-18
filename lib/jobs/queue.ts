@@ -95,13 +95,13 @@ export async function claimNextJob(): Promise<Job | null> {
  */
 export async function saveJobProgress(id: number, payload: IngestPayload) {
   const db = getDb();
-  await db.update(jobsTable).set({ payload, file: null, updatedAt: new Date() }).where(eq(jobsTable.id, id));
+  await db.update(jobsTable).set({ payload, file: null, updatedAt: sql`now()` }).where(eq(jobsTable.id, id));
 }
 
 /** Refreshes a running job's lock, so a long job isn't reclaimed as dead. */
 export async function touchJob(id: number) {
   const db = getDb();
-  await db.update(jobsTable).set({ lockedAt: new Date(), updatedAt: new Date() }).where(eq(jobsTable.id, id));
+  await db.update(jobsTable).set({ lockedAt: sql`now()`, updatedAt: sql`now()` }).where(eq(jobsTable.id, id));
 }
 
 /** Marks a job done and drops its payload and file, which can be large. */
@@ -109,7 +109,7 @@ export async function completeJob(id: number) {
   const db = getDb();
   await db
     .update(jobsTable)
-    .set({ status: "done", payload: null, file: null, lastError: null, updatedAt: new Date() })
+    .set({ status: "done", payload: null, file: null, lastError: null, updatedAt: sql`now()` })
     .where(eq(jobsTable.id, id));
 }
 
@@ -123,7 +123,7 @@ export async function failJob(job: Job, error: string): Promise<boolean> {
   const retry = job.attempts < MAX_ATTEMPTS;
   await db
     .update(jobsTable)
-    .set({ status: retry ? "queued" : "failed", lastError: error, lockedAt: null, updatedAt: new Date() })
+    .set({ status: retry ? "queued" : "failed", lastError: error, lockedAt: null, updatedAt: sql`now()` })
     .where(eq(jobsTable.id, job.id));
   return retry;
 }
@@ -147,7 +147,7 @@ export class JobDeferred extends Error {
 export async function deferJob(job: Job, reason: string): Promise<void> {
   await getDb()
     .update(jobsTable)
-    .set({ status: "queued", attempts: 1, lastError: reason, lockedAt: null, updatedAt: new Date() })
+    .set({ status: "queued", attempts: 1, lastError: reason, lockedAt: null, updatedAt: sql`now()` })
     .where(eq(jobsTable.id, job.id));
 }
 
@@ -163,7 +163,7 @@ export async function retryDocumentJob(documentId: string): Promise<boolean> {
   if (!job) return false;
   await db
     .update(jobsTable)
-    .set({ status: "queued", attempts: 0, lastError: null, updatedAt: new Date() })
+    .set({ status: "queued", attempts: 0, lastError: null, updatedAt: sql`now()` })
     .where(eq(jobsTable.id, job.id));
   return true;
 }

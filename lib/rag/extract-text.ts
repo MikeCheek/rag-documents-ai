@@ -9,6 +9,31 @@ function sanitizeExtractedText(text: string): string {
   return text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "");
 }
 
+/**
+ * Plain-text formats read as they are: code, configuration, data and
+ * markup files. Browsers send most of them with no type or a non-text one
+ * (application/json, application/x-sh), so the extension decides.
+ */
+export const TEXT_EXTENSIONS = new Set([
+  "txt", "md", "markdown", "csv", "tsv", "log", "rst", "tex",
+  "json", "jsonl", "yaml", "yml", "toml", "ini", "cfg", "conf", "xml", "html", "htm", "css", "scss",
+  "py", "ipynb", "js", "mjs", "cjs", "ts", "tsx", "jsx", "java", "kt", "c", "h", "cpp", "hpp", "cc", "cs", "go", "rs",
+  "rb", "php", "swift", "m", "r", "jl", "lua", "pl", "scala", "dart", "sql", "sh", "bash", "zsh", "ps1", "bat",
+  "dockerfile", "makefile", "gradle", "vue", "svelte", "graphql", "proto",
+]);
+
+/** The extension that decides a file's format; "Dockerfile" and "Makefile" count as their own. */
+export function fileExtension(fileName: string): string {
+  const base = fileName.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+  if (base === "dockerfile" || base === "makefile") return base;
+  return base.includes(".") ? base.split(".").pop() ?? "" : "";
+}
+
+/** Whether bytes look like text: no NUL byte in the first 8 KB. */
+export function looksLikeText(buffer: Buffer): boolean {
+  return !buffer.subarray(0, 8192).includes(0);
+}
+
 export type ExtractedText = {
   text: string;
   /** One entry per page, in order — only for paged formats (PDF). */
@@ -25,7 +50,7 @@ export async function extractText(
   fileName: string,
   mimeType: string
 ): Promise<ExtractedText> {
-  const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+  const ext = fileExtension(fileName);
 
   if (ext === "pdf" || mimeType === "application/pdf") {
     // unpdf is a serverless build of current pdf.js. (pdf-parse, used
@@ -61,17 +86,15 @@ export async function extractText(
     const mammoth = await import("mammoth");
     const result = await mammoth.extractRawText({ buffer });
     text = result.value;
-  } else if (
-    ext === "txt" ||
-    ext === "md" ||
-    ext === "markdown" ||
-    ext === "csv" ||
-    mimeType.startsWith("text/")
-  ) {
+  } else if (ext === "xlsx" || mimeType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
+    const { spreadsheetToText } = await import("./spreadsheet");
+    text = await spreadsheetToText(buffer);
+  } else if (TEXT_EXTENSIONS.has(ext) || mimeType.startsWith("text/") || mimeType === "application/json") {
+    if (!looksLikeText(buffer)) throw new Error(`"${fileName}" isn't a text file.`);
     text = buffer.toString("utf-8");
   } else {
     throw new Error(
-      `Unsupported file type "${ext || mimeType}". Supported: PDF, DOCX, TXT, MD, CSV.`
+      `Unsupported file type "${ext || mimeType}". Supported: PDF, DOCX, XLSX, and text files (TXT, MD, CSV, code, JSON, YAML…).`
     );
   }
 
@@ -79,10 +102,13 @@ export async function extractText(
 }
 
 export function isSupportedFile(fileName: string, mimeType: string): boolean {
-  const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+  const ext = fileExtension(fileName);
   return (
-    ["pdf", "docx", "txt", "md", "markdown", "csv"].includes(ext) ||
+    ["pdf", "docx", "xlsx"].includes(ext) ||
+    TEXT_EXTENSIONS.has(ext) ||
+    mimeType === "application/json" ||
     mimeType === "application/pdf" ||
+    mimeType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
     mimeType ===
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
     mimeType.startsWith("text/")

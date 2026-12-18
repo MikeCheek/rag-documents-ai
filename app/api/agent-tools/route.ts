@@ -4,6 +4,7 @@ import { loadAllCustomTools } from "@/lib/agent/custom-tools";
 import { getBuiltinToolInfo, isBuiltinTool } from "@/lib/agent/tools";
 import { getSettings } from "@/lib/rag/settings";
 import { validateTool, ValidationError } from "@/lib/agent/tool-validation";
+import { readJson } from "@/lib/http/read-json";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +23,9 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const input = validateTool(await req.json());
+    const raw = await readJson(req);
+    if (raw instanceof Response) return raw;
+    const input = validateTool(raw);
     if (isBuiltinTool(input.name)) {
       return NextResponse.json({ error: `"${input.name}" is the name of a built-in tool.` }, { status: 400 });
     }

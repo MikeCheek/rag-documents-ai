@@ -2,13 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import OpenAI from "openai";
 import { getLocalLlmClient } from "@/lib/rag/clients";
 import { parseLocalLlm } from "@/lib/rag/local-llm";
+import { readJson } from "@/lib/http/read-json";
 
 export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
+  const raw = await readJson(req);
+  if (raw instanceof Response) return raw;
   let config;
   try {
-    config = parseLocalLlm(await req.json());
+    config = parseLocalLlm(raw);
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 400 });
   }

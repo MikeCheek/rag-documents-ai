@@ -1,13 +1,15 @@
 "use client";
 
-import { AttachImageButton, PendingImageChip, readImageFile, type PendingImage } from "./ImageAttach";
+import { PendingImageChip, readImageFile, type PendingImage } from "./ImageAttach";
+import { ATTACH_ACCEPT, MAX_FILES, PendingFileChip, addFileToShelf, isImageFile, readAttachment, type PendingFile } from "./AttachFiles";
 import { ConversationSkeleton } from "./Skeleton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowUp, BookOpen, Square } from "lucide-react";
 import { DocumentScopePicker } from "./DocumentScopePicker";
 import { ContextGauge } from "./ContextGauge";
-import { ComposerOptionsButton, DeepModeChip } from "./ComposerOptions";
+import { ComposerToolsButton, DeepModeChip } from "./ComposerOptions";
+import { ModelSwitch } from "./ModelSwitch";
 import type {
   ContextUsage,
   AgentStep,
@@ -20,12 +22,12 @@ import type {
   WebSource,
   RetrievalCheck,
 } from "@/types";
-import { uid } from "@/lib/utils";
+import { cn, uid } from "@/lib/utils";
 import { toSpeakableText } from "@/lib/voice/speakable-text";
 import { useMode } from "./ModeProvider";
 import { AgentModelWarning } from "./AgentModelWarning";
 import { MessageBubble } from "./MessageBubble";
-import { SourcesDrawer } from "./SourcesDrawer";
+import { DocumentPanel } from "./DocumentPanel";
 import { VoiceInputButton } from "./VoiceInputButton";
 import { DailyExtractCard } from "./DailyExtract";
 import { ReviewCards } from "./ReviewCards";
@@ -67,6 +69,8 @@ function storedToChatMessage(m: StoredChatMessage): ChatMessage {
     retrievalCheck: m.retrievalCheck ?? undefined,
     followUps: m.followUps ?? undefined,
     attachment: m.attachment ?? undefined,
+    files: m.files ?? undefined,
+    energy: m.energy ?? undefined,
   };
 }
 
@@ -95,6 +99,10 @@ export function ChatView({
   // An image attached to the next question (components/ImageAttach.tsx).
   const [image, setImage] = useState<PendingImage | null>(null);
   const [imageError, setImageError] = useState<string | null>(null);
+  // Other files attached to the next question (components/AttachFiles.tsx).
+  const [files, setFiles] = useState<PendingFile[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [isBusy, setIsBusy] = useState(false);
   // Documents the next questions are limited to; empty = all of them.
   const [scope, setScope] = useState<string[]>([]);
@@ -126,6 +134,58 @@ export function ChatView({
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const readyDocs = documents.filter((d) => d.status === "ready");
+
+  /**
+   * Files picked, dropped or pasted into the composer: an image goes to
+   * the vision model (one per question), anything else is read for its
+   * text right away.
+   */
+  async function attach(list: File[]) {
+    setImageError(null);
+    const others: File[] = [];
+    for (const file of list) {
+      if (isImageFile(file)) {
+        const result = await readImageFile(file);
+        if (typeof result === "string") setImageError(result);
+        else setImage(result);
+      } else {
+        others.push(file);
+      }
+    }
+    const room = MAX_FILES - files.length;
+    if (others.length > room) setImageError(`Attach at most ${MAX_FILES} files to one question.`);
+    const added = others.slice(0, Math.max(0, room)).map((file): PendingFile => ({ id: uid(), file, status: "reading", shelf: "no" }));
+    if (added.length === 0) return;
+    setFiles((prev) => [...prev, ...added]);
+    await Promise.all(
+      added.map(async (item) => {
+        const result = await readAttachment(item.file);
+        setFiles((prev) =>
+          prev.map((f) =>
+            f.id !== item.id ? f
+              : "error" in result ? { ...f, status: "error", error: result.error }
+                : { ...f, status: "ready", attachmentId: result.id, chars: result.chars }
+          )
+        );
+      })
+    );
+  }
+
+  async function addAttachmentToShelf(id: string) {
+    const item = files.find((f) => f.id === id);
+    if (!item) return;
+    setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, shelf: "adding", shelfError: undefined } : f)));
+    const result = await addFileToShelf(item.file, onDocumentAdded);
+    setFiles((prev) =>
+      prev.map((f) =>
+        f.id !== id ? f
+          : "error" in result ? { ...f, shelf: "failed", shelfError: result.error }
+            : { ...f, shelf: "added", documentId: result.documentId }
+      )
+    );
+  }
+
+  const filesReading = files.some((f) => f.status === "reading");
   // Drop documents from the scope once they're deleted.
   const activeScope = scope.filter((id) => readyDocs.some((d) => d.id === id));
   const activeMessage = messages.find((m) => m.id === activeCitation?.messageId);
@@ -151,7 +211,24 @@ export function ChatView({
     toggleSpeak: (id: string, content: string) => void;
     addToShelf: (source: WebSource) => Promise<AddToShelfResult>;
     send: (text: string) => void;
+    decideApproval: (messageId: string, stepId: string, decision: "approve" | "decline") => void;
   }>(null!);
+
+  /** Answers an approval card: marks it at once, then sends the decision as the next turn. */
+  function decideApproval(messageId: string, stepId: string, decision: "approve" | "decline") {
+    if (isBusy) return;
+    const message = messages.find((m) => m.id === messageId);
+    const step = message?.agentSteps?.find((s) => s.type === "approval" && s.id === stepId);
+    if (!step || step.type !== "approval") return;
+    const tool = step.name.split("__").at(-1)!.replace(/[_-]+/g, " ");
+    setMessages((prev) => prev.map((m) => m.id !== messageId ? m : {
+      ...m,
+      agentSteps: m.agentSteps?.map((s) => s.type === "approval" && s.id === stepId
+        ? { ...s, status: decision === "approve" ? "approved" as const : "declined" as const }
+        : s),
+    }));
+    void send(decision === "approve" ? `Approved: ${tool}` : `Declined: don't ${tool}.`, undefined, { stepId, decision });
+  }
 
   async function addToShelf(source: WebSource): Promise<AddToShelfResult> {
     try {
@@ -305,16 +382,24 @@ export function ChatView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages, chatId]);
 
-  async function send(text: string, editGroupId?: string) {
+  /**
+   * `approval` answers an approval card on the latest answer: the server
+   * records the decision and, when approved, makes exactly that call.
+   */
+  async function send(text: string, editGroupId?: string, approval?: { stepId: string; decision: "approve" | "decline" }) {
     const question = text.trim();
     if (!question || isBusy) return;
+    // Files still being read would be left out: wait for them.
+    if (!approval && filesReading) return;
+    // Approvals belong to Agent mode, whichever mode is selected now.
+    const turnMode: "rag" | "agent" = approval ? "agent" : mode;
     // A chat that turned out not to exist can't be continued: this message
     // starts a new one (and the flag is cleared, so the next message
     // continues that new chat rather than starting yet another).
     const targetChatId = notFound ? null : chatId;
     setNotFound(false);
 
-    setInput("");
+    if (!approval) setInput("");
     setIsBusy(true);
 
     const controller = new AbortController();
@@ -323,19 +408,24 @@ export function ChatView({
     const documentScope = activeScope.length
       ? readyDocs.filter((d) => activeScope.includes(d.id)).map((d) => ({ id: d.id, name: d.name }))
       : null;
-    const sentImage = image;
-    setImage(null);
+    const sentImage = approval ? null : image;
+    if (!approval) setImage(null);
+    const sentFiles = approval ? [] : files.filter((f) => f.status === "ready" && f.attachmentId);
+    if (!approval) setFiles([]);
     const userMsg: ChatMessage = {
       id: uid(),
       role: "user",
       content: question,
-      mode,
+      mode: turnMode,
       editGroupId,
       documentScope,
       attachment: sentImage ? { name: sentImage.name, previewUrl: sentImage.dataUrl } : undefined,
+      files: sentFiles.length
+        ? sentFiles.map((f) => ({ name: f.file.name, chars: f.chars ?? 0, truncated: false, documentId: f.documentId ?? null }))
+        : undefined,
     };
     const agentOptions =
-      mode === "agent"
+      turnMode === "agent" && !approval
         ? { deepThinking: activeDeepMode === "thinking", deepResearch: activeDeepMode === "research" }
         : undefined;
     const assistantId = uid();
@@ -343,7 +433,7 @@ export function ChatView({
       id: assistantId,
       role: "assistant",
       content: "",
-      mode,
+      mode: turnMode,
       agentOptions,
       isStreaming: true,
       editGroupId,
@@ -358,13 +448,22 @@ export function ChatView({
       );
     }
 
-    function appendStep(step: AgentStep) {
+    // Adds a step at `index`, or at the end. The model's own text before a
+    // tool call is moved out of the live answer as soon as the call starts
+    // (see the tool_call case below), so the copy the server sends when
+    // the round ends is skipped.
+    function appendStep(step: AgentStep, index?: number) {
       setMessages((prev) =>
-        prev.map((m) =>
-          m.id === assistantId
-            ? { ...m, agentSteps: [...(m.agentSteps ?? []), step] }
-            : m
-        )
+        prev.map((m) => {
+          if (m.id !== assistantId) return m;
+          const steps = m.agentSteps ?? [];
+          if (step.type === "message" && step.byModel &&
+              steps.some((s) => s.type === "message" && s.byModel && s.content.trim() === step.content.trim())) return m;
+          const next = [...steps];
+          if (index !== undefined && index >= 0 && index <= next.length) next.splice(index, 0, step);
+          else next.push(step);
+          return { ...m, agentSteps: next };
+        })
       );
     }
 
@@ -378,11 +477,17 @@ export function ChatView({
         body: JSON.stringify({
           query: question,
           chatId: targetChatId ?? undefined,
-          mode,
+          mode: turnMode,
+          // For today's date in the agent's prompt ("next week" is relative).
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           editGroupId,
           documentIds: activeScope.length ? activeScope : undefined,
           image: sentImage ? { name: sentImage.name, mimeType: sentImage.mimeType, data: sentImage.dataUrl } : undefined,
+          files: sentFiles.length
+            ? sentFiles.map((f) => ({ id: f.attachmentId, documentId: f.documentId }))
+            : undefined,
           ...agentOptions,
+          ...(approval && { approval }),
         }),
         signal: controller.signal,
       });
@@ -416,7 +521,15 @@ export function ChatView({
           } else if (event.type === "sources") {
             update({ sources: event.sources as Source[], rerankMethod: event.rerankMethod });
           } else if (event.type === "agent_step") {
-            appendStep(event.step as AgentStep);
+            const step = event.step as AgentStep;
+            // The text streamed so far this round was the model saying what
+            // it's about to do: keep it in place, above the tool call.
+            if (step.type === "tool_call" && content.trim()) {
+              appendStep({ type: "message", content: content.trim(), byModel: true });
+              content = "";
+              update({ content });
+            }
+            appendStep(step, typeof event.index === "number" ? event.index : undefined);
             // A finished round of reasoning arrives as a step: stop showing it live.
             if ((event.step as AgentStep).type === "reasoning") update({ liveReasoning: undefined });
           } else if (event.type === "reasoning") {
@@ -440,10 +553,14 @@ export function ChatView({
             update({ content });
           } else if (event.type === "error") {
             update({ error: event.message, isStreaming: false });
+          } else if (event.type === "trace") {
+            setMessages((prev) => prev.map((m) => m.id === assistantId
+              ? { ...m, agentOptions: { deepThinking: false, deepResearch: false, ...m.agentOptions, traceUrl: String(event.url) } }
+              : m));
           } else if (event.type === "context") {
             setContext(event.context as ContextUsage);
           } else if (event.type === "done") {
-            update({ isStreaming: false, liveReasoning: undefined, ...(event.followUps ? { followUpsLoading: true } : {}) });
+            update({ isStreaming: false, liveReasoning: undefined, ...(event.energy ? { energy: event.energy } : {}), ...(event.followUps ? { followUpsLoading: true } : {}) });
             if (event.followUps && event.messageId) followUpsFor = String(event.messageId);
           }
         }
@@ -587,7 +704,7 @@ export function ChatView({
     setVersionIndexByGroup((prev) => ({ ...prev, [editGroupId]: target }));
   }
 
-  latest.current = { saveEdit, navigateVersion, toggleSpeak, addToShelf, send };
+  latest.current = { saveEdit, navigateVersion, toggleSpeak, addToShelf, send, decideApproval };
 
   return (
     <div className="flex-1 flex min-w-0">
@@ -651,6 +768,9 @@ export function ChatView({
                     onAddToShelf={(source) => latest.current.addToShelf(source)}
                     showFollowUps={m.id === lastAnswerId && !isBusy}
                     onFollowUp={(question) => latest.current.send(question)}
+                    onApproval={m.id === lastAnswerId && !isBusy
+                      ? (stepId, decision) => latest.current.decideApproval(m.id, stepId, decision)
+                      : undefined}
                   />
                 );
               })}
@@ -686,24 +806,65 @@ export function ChatView({
               e.preventDefault();
               send(input);
             }}
-            className="max-w-[720px] mx-auto flex flex-col rounded-2xl border border-ink-600 bg-ink-800 px-3 pt-2.5 pb-2 shadow-card focus-within:border-brass-400/60 transition-colors"
+            onDragOver={(e) => {
+              if (!e.dataTransfer.types.includes("Files") || isBusy) return;
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
+            }}
+            onDrop={(e) => {
+              if (!e.dataTransfer.files.length) return;
+              e.preventDefault();
+              setDragging(false);
+              if (!isBusy) attach(Array.from(e.dataTransfer.files));
+            }}
+            className={cn(
+              "relative max-w-[720px] mx-auto flex flex-col rounded-2xl border bg-ink-800 px-3 pt-2.5 pb-2 shadow-card focus-within:border-brass-400/60 transition-colors",
+              dragging ? "border-brass-400 border-dashed" : "border-ink-600"
+            )}
           >
-            {image && <PendingImageChip image={image} onRemove={() => setImage(null)} />}
+            {dragging && (
+              <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl bg-ink-850/90 text-sm text-brass-300">
+                Drop files to attach them to your question
+              </div>
+            )}
+            {(image || files.length > 0) && (
+              <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                {image && <PendingImageChip image={image} onRemove={() => setImage(null)} />}
+                {files.map((item) => (
+                  <PendingFileChip
+                    key={item.id}
+                    item={item}
+                    onRemove={() => setFiles((prev) => prev.filter((f) => f.id !== item.id))}
+                    onAddToShelf={() => addAttachmentToShelf(item.id)}
+                  />
+                ))}
+              </div>
+            )}
             {imageError && <p className="mb-1 text-xs text-rust-400">{imageError}</p>}
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept={ATTACH_ACCEPT}
+              className="hidden"
+              onChange={(e) => {
+                const picked = Array.from(e.target.files ?? []);
+                e.target.value = "";
+                if (picked.length) attach(picked);
+              }}
+            />
             <textarea
               ref={textareaRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              onPaste={async (e) => {
-                const file = Array.from(e.clipboardData.files).find((f) => f.type.startsWith("image/"));
-                if (!file) return;
+              onPaste={(e) => {
+                const pasted = Array.from(e.clipboardData.files);
+                if (!pasted.length) return;
                 e.preventDefault();
-                const result = await readImageFile(file);
-                if (typeof result === "string") setImageError(result);
-                else {
-                  setImageError(null);
-                  setImage(result);
-                }
+                attach(pasted);
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
@@ -723,17 +884,10 @@ export function ChatView({
               }
               className="w-full resize-none bg-transparent text-base sm:text-[15px] text-paper-200 placeholder:text-paper-400 outline-none px-1 py-1 max-h-48 overflow-y-auto"
             />
-            <div className="flex items-center gap-2 mt-1.5">
-              <ComposerOptionsButton disabled={isBusy} />
-              <AttachImageButton
-                disabled={isBusy}
-                onPick={(img) => {
-                  setImageError(null);
-                  setImage(img);
-                }}
-                onError={setImageError}
-              />
+            <div className="flex items-center gap-1.5 mt-1.5">
+              <ComposerToolsButton disabled={isBusy} onAttach={() => fileInputRef.current?.click()} />
               <div className="flex-1" />
+              <ModelSwitch disabled={isBusy} />
               <VoiceInputButton value={input} onChange={setInput} disabled={isBusy} />
               {isBusy ? (
                 <button
@@ -748,7 +902,8 @@ export function ChatView({
               ) : (
                 <button
                   type="submit"
-                  disabled={!input.trim()}
+                  disabled={!input.trim() || filesReading}
+                  title={filesReading ? "Waiting for the attached files to be read" : undefined}
                   className="flex items-center justify-center h-9 w-9 sm:h-8 sm:w-8 rounded-full bg-brass-400 text-ink-950 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-brass-300 transition-colors shrink-0"
                   aria-label="Send"
                 >
@@ -773,10 +928,11 @@ export function ChatView({
       </div>
 
       {activeMessage?.sources && activeMessage.sources.length > 0 && (
-        <SourcesDrawer
+        <DocumentPanel
           sources={activeMessage.sources}
           rerankMethod={activeMessage.rerankMethod}
           activeIndex={activeCitation?.index ?? null}
+          onSelect={(index) => setActiveCitation((c) => (c ? { ...c, index } : c))}
           onClose={() => setActiveCitation(null)}
         />
       )}

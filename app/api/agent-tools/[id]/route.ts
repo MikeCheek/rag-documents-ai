@@ -2,13 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { getDb, agentToolsTable } from "@/db";
 import { validateToolPatch, validateUrlTemplate, ValidationError } from "@/lib/agent/tool-validation";
+import { readJson } from "@/lib/http/read-json";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   try {
-    const patch = validateToolPatch(await req.json());
+    const raw = await readJson(req);
+    if (raw instanceof Response) return raw;
+    const patch = validateToolPatch(raw);
     if (Object.keys(patch).length === 0) {
       return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
     }

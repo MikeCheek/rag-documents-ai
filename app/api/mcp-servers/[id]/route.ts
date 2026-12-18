@@ -4,6 +4,7 @@ import { getDb, mcpServersTable } from "@/db";
 import { loadMcpServer } from "@/lib/agent/mcp";
 import { mergeSecrets, validateMcpServer } from "@/lib/agent/mcp-validation";
 import { ValidationError } from "@/lib/agent/tool-validation";
+import { readJson } from "@/lib/http/read-json";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +13,9 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   try {
     const current = await loadMcpServer(params.id);
     if (!current) return NextResponse.json({ error: "MCP server not found" }, { status: 404 });
-    const patch = validateMcpServer(await req.json(), true);
+    const raw = await readJson(req);
+    if (raw instanceof Response) return raw;
+    const patch = validateMcpServer(raw, true);
     if (patch.headers !== undefined) patch.headers = mergeSecrets(patch.headers, current.headers);
     if (patch.env !== undefined) patch.env = mergeSecrets(patch.env, current.env);
     if (Object.keys(patch).length === 0) return NextResponse.json({ error: "Nothing to update" }, { status: 400 });

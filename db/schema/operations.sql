@@ -1,5 +1,12 @@
 -- Ingestion jobs, runtime settings, usage, and sign-in protection.
 
+CREATE TABLE IF NOT EXISTS automation_endpoints (
+    slug text PRIMARY KEY,
+    token_digest text NOT NULL,
+    operations text[] NOT NULL,
+    created_at timestamp NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     id integer NOT NULL,
     cohere_monthly_cap integer DEFAULT 1000 NOT NULL,
@@ -14,6 +21,8 @@ CREATE TABLE IF NOT EXISTS settings (
     whisper_model text DEFAULT 'Xenova/whisper-tiny.en' NOT NULL,
     updated_at timestamp DEFAULT now() NOT NULL,
     local_llm jsonb,
+    local_llm_saved jsonb,
+    energy jsonb,
     timezone text,
     follow_ups boolean DEFAULT true NOT NULL,
     vision_model text DEFAULT 'meta/muse-ember-1.1:free' NOT NULL,
@@ -38,6 +47,22 @@ CREATE TABLE IF NOT EXISTS jobs (
     CONSTRAINT jobs_pkey PRIMARY KEY (id),
     CONSTRAINT jobs_document_id_fkey FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
 );
+
+-- Energy profiling (lib/energy): one row per measured piece of work. The
+-- energy is worked out when it's recorded, from the power assumptions then
+-- in force (settings.energy); CO2 is worked out when read.
+CREATE TABLE IF NOT EXISTS energy_samples (
+    id serial,
+    source text NOT NULL,
+    activity text NOT NULL,
+    duration_ms integer,
+    cpu_ms integer,
+    tokens integer,
+    energy_wh double precision NOT NULL,
+    created_at timestamp DEFAULT now() NOT NULL,
+    CONSTRAINT energy_samples_pkey PRIMARY KEY (id)
+);
+CREATE INDEX IF NOT EXISTS energy_samples_created_at_index ON energy_samples (created_at);
 
 CREATE TABLE IF NOT EXISTS api_calls (
     id serial,

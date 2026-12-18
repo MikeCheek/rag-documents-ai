@@ -1,5 +1,6 @@
 "use client";
 
+import { SentFiles } from "./AttachFiles";
 import { SentImageChip } from "./ImageAttach";
 import { createContext, memo, useContext, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
@@ -14,11 +15,11 @@ import { MermaidDiagram } from "./rich/MermaidDiagram";
 import { CodeBlock } from "./rich/CodeBlock";
 import { SandboxFigures } from "./rich/SandboxFigures";
 import "highlight.js/styles/github-dark.css";
-import { AlertTriangle, CornerDownRight, Bot, BookOpen, Clock, Copy, Check, Pencil, ChevronLeft, ChevronRight, Library, Shrink } from "lucide-react";
+import { AlertTriangle, CornerDownRight, Bot, BookOpen, Clock, Copy, Check, Pencil, ChevronLeft, ChevronRight, Library, Leaf } from "lucide-react";
 import type { AgentOptions, ChatMessage, CitationCheck, RetrievalCheck, Source, WebSource } from "@/types";
 import { normalizeMathDelimiters } from "@/lib/markdown";
 import { PipelineStatus } from "./PipelineStatus";
-import { AgentSteps, LiveReasoning } from "./AgentSteps";
+import { AgentTimeline, ApprovalCard } from "./AgentSteps";
 import { WebSources, type AddToShelfResult } from "./WebSources";
 import { SpeakButton } from "./SpeakButton";
 import { cn, formatDuration, formatClockTime, formatPages } from "@/lib/utils";
@@ -83,18 +84,32 @@ function CopyButton({ text, className }: { text: string; className?: string }) {
   );
 }
 
+function formatEnergyShort(wh: number): string {
+  if (wh >= 1000) return `${(wh / 1000).toFixed(2)} kWh`;
+  if (wh >= 1) return `${wh.toFixed(wh >= 10 ? 0 : 1)} Wh`;
+  return `${(wh * 1000).toFixed(0)} mWh`;
+}
+
+function formatCo2Short(g: number): string {
+  if (g >= 1000) return `${(g / 1000).toFixed(2)} kg`;
+  if (g >= 1) return `${g.toFixed(g >= 10 ? 0 : 1)} g`;
+  return `${(g * 1000).toFixed(0)} mg`;
+}
+
 function ModeBadge({
   mode,
   apiCallCount,
   durationMs,
   createdAt,
   agentOptions,
+  energy,
 }: {
   mode: "rag" | "agent";
   apiCallCount?: number;
   durationMs?: number;
   createdAt?: string;
   agentOptions?: AgentOptions | null;
+  energy?: { wh: number; co2g: number } | null;
 }) {
   const isAgent = mode === "agent";
   const deepThinking = agentOptions?.deepThinking ?? false;
@@ -137,44 +152,28 @@ function ModeBadge({
       {createdAt && (
         <span className="normal-case text-paper-400/60">{formatClockTime(createdAt)}</span>
       )}
+      {energy && energy.wh > 0 && (
+        <span
+          className="normal-case text-paper-400/80 flex items-center gap-1"
+          title="Electricity measured for this answer (the local model's busy time and cloud tokens), and its CO₂ at your grid's intensity. The Ledger has the details."
+        >
+          <Leaf size={10} />
+          {formatEnergyShort(energy.wh)} · {formatCo2Short(energy.co2g)} CO₂
+        </span>
+      )}
+      {isAgent && agentOptions?.traceUrl && (
+        <a
+          href={agentOptions.traceUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="normal-case text-paper-400/80 underline decoration-dotted hover:text-paper-200"
+          title="Every model call and tool call of this answer, in Langfuse"
+        >
+          Trace
+        </a>
+      )}
     </div>
   );
-}
-
-function AgentStageLine({ stage, detail }: { stage: string; detail?: string }) {
-  if (stage === "rate_limited") {
-    return (
-      <p className="text-sm text-rust-400 font-mono flex items-center gap-1.5">
-        <Clock size={12} className="animate-pulse" />
-        {detail ?? "Waiting for rate limit..."}
-      </p>
-    );
-  }
-  if (stage === "compacting") {
-    return (
-      <p className="text-sm text-brass-300 font-mono flex items-center gap-1.5">
-        <Shrink size={12} className="animate-pulse" />
-        Compacting the conversation...
-      </p>
-    );
-  }
-  const label =
-    stage === "reasoning"
-      ? "Reasoning..."
-      : stage === "reviewing"
-      ? "Reviewing the draft against the sources..."
-      : stage === "checking_pdfs"
-      ? "Checking web results for PDFs..."
-      : stage === "deep_research"
-      ? `Researching${detail ? ` · ${detail}` : ""}...`
-      : stage === "calling_tool"
-      ? `Calling ${detail}...`
-      : stage === "generating"
-      ? "Writing answer..."
-      : stage === "describing"
-      ? "Looking at the image..."
-      : `Thinking${detail ? ` (${detail})` : ""}...`;
-  return <p className="text-sm text-paper-400 font-mono animate-pulse">{label}</p>;
 }
 
 function MessageBubbleView({
@@ -196,8 +195,11 @@ function MessageBubbleView({
   onAddToShelf,
   showFollowUps,
   onFollowUp,
+  onApproval,
 }: {
   message: ChatMessage;
+  /** Present on the latest answer while nothing runs: answers its approval cards. */
+  onApproval?: (stepId: string, decision: "approve" | "decline") => void;
   onCiteClick: (index: number) => void;
   /** Only the latest answer shows its suggested next questions. */
   showFollowUps?: boolean;
@@ -219,6 +221,17 @@ function MessageBubbleView({
 }) {
   const isUser = message.role === "user";
   const editRef = useRef<HTMLTextAreaElement>(null);
+  // Hooks run on every render, before the early return for questions.
+  const sourceCount = message.sources?.length ?? 0;
+  // The latest onCiteClick without changing the context value on every
+  // render (the parent passes a new arrow each time).
+  const citeRef = useRef(onCiteClick);
+  citeRef.current = onCiteClick;
+  const isStreaming = !!message.isStreaming;
+  const bubbleContext = useMemo(
+    () => ({ sourceCount, isStreaming, onCiteClick: (i: number) => citeRef.current(i) }),
+    [sourceCount, isStreaming]
+  );
 
   if (isUser) {
     if (isEditing) {
@@ -265,6 +278,7 @@ function MessageBubbleView({
 
     return (
       <div className="flex flex-col items-end animate-rise group">
+        {message.files && message.files.length > 0 && <SentFiles files={message.files} />}
         {message.attachment && (
           <SentImageChip
             name={message.attachment.name}
@@ -343,18 +357,9 @@ function MessageBubbleView({
   const isAgent = message.mode === "agent";
   const agentSteps = message.agentSteps ?? [];
   const hasSteps = agentSteps.length > 0;
-  const showStageOnly =
-    message.isStreaming && !message.content && !hasSteps && !message.liveReasoning && message.stage;
-  const sourceCount = message.sources?.length ?? 0;
-  // The latest onCiteClick without changing the context value on every
-  // render (the parent passes a new arrow each time).
-  const citeRef = useRef(onCiteClick);
-  citeRef.current = onCiteClick;
-  const isStreaming = !!message.isStreaming;
-  const bubbleContext = useMemo(
-    () => ({ sourceCount, isStreaming, onCiteClick: (i: number) => citeRef.current(i) }),
-    [sourceCount, isStreaming]
-  );
+  // RAG answers show the pipeline's stage until text arrives; the agent's
+  // timeline shows its own live status.
+  const showStageOnly = !isAgent && message.isStreaming && !message.content && message.stage;
 
 
   return (
@@ -375,27 +380,23 @@ function MessageBubbleView({
                   durationMs={message.durationMs}
                   createdAt={message.createdAt}
                   agentOptions={message.agentOptions}
+                  energy={message.energy}
                 />
               )}
 
               {showStageOnly ? (
-                isAgent ? (
-                  <AgentStageLine stage={message.stage!} detail={message.stageDetail} />
-                ) : (
-                  <PipelineStatus stage={message.stage!} detail={message.stageDetail} kind="chat" />
-                )
+                <PipelineStatus stage={message.stage!} detail={message.stageDetail} kind="chat" />
               ) : (
                 <>
-                  {isAgent && hasSteps && (
-                    <AgentSteps steps={agentSteps} live={message.isStreaming} />
-                  )}
-
-                  {isAgent && message.isStreaming && message.liveReasoning && (
-                    <LiveReasoning text={message.liveReasoning} />
-                  )}
-
-                  {isAgent && message.isStreaming && !message.content && message.stage && (
-                    <AgentStageLine stage={message.stage} detail={message.stageDetail} />
+                  {isAgent && (hasSteps || message.isStreaming) && (
+                    <AgentTimeline
+                      steps={agentSteps}
+                      live={message.isStreaming}
+                      answering={!!message.content}
+                      liveReasoning={message.liveReasoning}
+                      stage={message.stage}
+                      stageDetail={message.stageDetail}
+                    />
                   )}
                   {isAgent && message.isStreaming && message.content && message.stage === "reviewing" && (
                     <p className="mb-2 text-xs text-brass-300 font-mono animate-pulse">
@@ -413,7 +414,7 @@ function MessageBubbleView({
                         {prepareContent(message.content)}
                       </ReactMarkdown>
                     </BubbleContext.Provider>
-                    {message.isStreaming && (
+                    {message.isStreaming && (!isAgent || message.content) && (
                       <span className="inline-block w-1.5 h-4 bg-brass-400 align-middle ml-0.5 animate-blink" />
                     )}
                   </div>
@@ -464,6 +465,16 @@ function MessageBubbleView({
                   )}
 
                   {isAgent && message.agentSteps && !message.isStreaming && <SandboxFigures steps={message.agentSteps} />}
+
+                  {isAgent && !message.isStreaming && agentSteps.map((step) =>
+                    step.type === "approval" ? (
+                      <ApprovalCard
+                        key={step.id}
+                        step={step}
+                        onDecide={onApproval ? (decision) => onApproval(step.id, decision) : undefined}
+                      />
+                    ) : null
+                  )}
 
                   {isAgent && message.webSources && message.webSources.length > 0 && onAddToShelf && (
                     <WebSources

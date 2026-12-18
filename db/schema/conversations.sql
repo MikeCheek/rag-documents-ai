@@ -33,6 +33,35 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     retrieval_check jsonb,
     follow_ups jsonb,
     attachment jsonb,
+    files jsonb,
+    energy jsonb,
     CONSTRAINT chat_messages_pkey PRIMARY KEY (id),
     CONSTRAINT chat_messages_chat_id_fkey FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE CASCADE
+);
+
+-- Files attached to chat questions: bytes for the Python sandbox, the whole
+-- text, and passages of long files for searching (lib/rag/attachments.ts).
+CREATE TABLE IF NOT EXISTS chat_attachments (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    chat_id uuid,
+    name text NOT NULL,
+    mime_type text NOT NULL,
+    size_bytes integer NOT NULL,
+    data bytea NOT NULL,
+    text text NOT NULL,
+    chars integer NOT NULL,
+    created_at timestamp DEFAULT now() NOT NULL,
+    CONSTRAINT chat_attachments_pkey PRIMARY KEY (id),
+    CONSTRAINT chat_attachments_chat_id_fkey FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS chat_attachments_chat_id_idx ON chat_attachments (chat_id);
+
+CREATE TABLE IF NOT EXISTS chat_attachment_chunks (
+    attachment_id uuid NOT NULL,
+    chunk_index integer NOT NULL,
+    start integer NOT NULL,
+    content text NOT NULL,
+    embedding vector(384) NOT NULL,
+    CONSTRAINT chat_attachment_chunks_pkey PRIMARY KEY (attachment_id, chunk_index),
+    CONSTRAINT chat_attachment_chunks_attachment_id_fkey FOREIGN KEY (attachment_id) REFERENCES chat_attachments(id) ON DELETE CASCADE
 );

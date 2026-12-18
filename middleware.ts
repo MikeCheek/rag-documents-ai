@@ -26,6 +26,8 @@ const PUBLIC_ASSETS = new Set(["/manifest.webmanifest", "/icon.svg", "/apple-ico
 let warned = false;
 
 export async function middleware(req: NextRequest) {
+  // The automation gateway checks its own endpoint token and action grants in Node.
+  if (req.nextUrl.pathname.startsWith("/api/endpoints/")) return NextResponse.next();
   const auth = authConfig();
   if (!auth) {
     if (!warned && process.env.NODE_ENV === "production") {

@@ -63,3 +63,22 @@ export function detectLanguage(text: string): TextSearchConfig {
   if (second && best.hits < second.hits * 1.25) return "simple";
   return best.lang;
 }
+
+/**
+ * Whether a short request is probably not in English, for deciding when to
+ * translate it before matching it against English text (tool names and
+ * descriptions). detectLanguage needs a few function words; a request is
+ * often too short for that ("voli da Catania a Milano"), so here one
+ * non-English function word is enough, as long as no English one appears.
+ * One-letter words are ignored: "a" is English, Italian and Portuguese.
+ * Accented letters count too ("perché", "größe"); an English request with
+ * a loanword ("my résumé") has an English function word, checked first.
+ */
+export function looksNonEnglish(text: string): boolean {
+  const detected = detectLanguage(text);
+  if (detected !== "simple") return detected !== "english";
+  const words = tokenizeWords(text).filter((w) => w.length >= 2);
+  if (words.some((w) => SETS.english.has(w))) return false;
+  if (/[àâäãåçèéêëìíîïñòóôöõùúûüýÿßœ]/iu.test(text)) return true;
+  return words.some((w) => SUPPORTED_LANGUAGES.some((lang) => lang !== "english" && SETS[lang].has(w)));
+}

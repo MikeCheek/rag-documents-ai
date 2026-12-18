@@ -182,6 +182,14 @@ function ServerTools({ server, onChanged }: { server: McpServerRecord; onChanged
               <input type="checkbox" checked={t.enabled} onChange={() => toggle(t)} className="mt-0.5" />
               <span className="min-w-0">
                 <span className={cn("font-mono", t.enabled ? "text-paper-200" : "text-paper-400")}>{t.name}</span>
+                {t.changesState && (
+                  <span
+                    className="ml-1.5 rounded border border-brass-400/40 px-1 text-[10px] text-brass-300"
+                    title="This tool changes something, so the agent asks you before each call."
+                  >
+                    asks first
+                  </span>
+                )}
                 {t.description && <span className="block text-[11px] text-paper-400 line-clamp-2">{t.description}</span>}
               </span>
             </label>
@@ -232,6 +240,7 @@ export function McpServersManager() {
             Model Context Protocol
           </a>{" "}
           servers and the agent can use their tools. Each enabled server is connected for every Agent-mode answer.
+          Tools that change something (marked &ldquo;asks first&rdquo;) run only after you approve the call.
         </p>
         {!mode && (
           <LinkButton onClick={() => setMode("new")} className="shrink-0">

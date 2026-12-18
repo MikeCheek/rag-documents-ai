@@ -5,6 +5,10 @@ import { NextRequest } from "next/server";
 import { eq, inArray } from "drizzle-orm";
 import { getDb, chatsTable, chatMessagesTable, documentsTable } from "@/db";
 import { getLlmClient } from "@/lib/rag/clients";
+import { attachmentBudgetChars, fitFiles, linkAttachments, loadChatFiles, withFiles } from "@/lib/rag/attachments";
+import { getActiveTraceId, propagateAttributes, startActiveObservation } from "@langfuse/tracing";
+import { ROOT_CONTEXT, context as otelContext } from "@opentelemetry/api";
+import { traceUrl, tracingConfigured } from "@/lib/tracing";
 import { runRetrievalPipeline } from "@/lib/rag/pipeline";
 import { runAgentLoop } from "@/lib/agent/loop";
 import { getSettings } from "@/lib/rag/settings";
@@ -37,6 +41,12 @@ import {
 } from "@/lib/rag/answer-prompt";
 import { checkCitations, type CitationCheck } from "@/lib/rag/citation-check";
 import type { Source } from "@/types";
+import { readJson } from "@/lib/http/read-json";
+import { validTimeZone } from "@/lib/agent/today";
+import { parseApprovalAnswer, recordApproval } from "@/lib/agent/approvals";
+import { newTally, settledWh, withActivity } from "@/lib/energy/context";
+import { getEnergyAssumptions } from "@/lib/energy/assumptions";
+import { co2Grams } from "@/lib/energy/record";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -46,6 +56,9 @@ export const maxDuration = 120;
 
 export async function POST(req: NextRequest) {
   markActivity();
+  // Parsed before the event stream starts, so a bad body is a plain 400.
+  const body = await readJson(req);
+  if (body instanceof Response) return body;
   const { stream, send, close } = createEventStream();
 
   // How full the chat's context is now, for the gauge under the prompt
@@ -58,7 +71,19 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  (async () => {
+  // Tagged for the energy profile: everything this turn runs counts as it,
+  // and the tally adds up its energy for the figure under the answer.
+  const tally = newTally();
+  const turnEnergy = async (): Promise<{ wh: number; co2g: number } | null> => {
+    if (process.env.ENERGY_PROFILE === "0") return null;
+    try {
+      const wh = await settledWh(tally);
+      return { wh, co2g: co2Grams(wh, await getEnergyAssumptions()) };
+    } catch {
+      return null;
+    }
+  };
+  withActivity(body?.mode === "agent" ? "agent" : "chat", async () => {
     let chatId: string | undefined;
     // Tracked outside the try so a failure partway through a turn can still
     // be saved: without this, a failed turn left a question with no reply
@@ -70,7 +95,6 @@ export async function POST(req: NextRequest) {
     // For the error handler: a local server refusing an over-long request.
     let turnLocalLlm: AppSettings["localLlm"] = null;
     try {
-      const body = await req.json();
       const query: string = (body?.query ?? "").trim();
       chatId = typeof body?.chatId === "string" ? body.chatId : undefined;
       const mode: ChatMode = body?.mode === "agent" ? "agent" : "rag";
@@ -93,6 +117,22 @@ export async function POST(req: NextRequest) {
         close();
         return;
       }
+
+      // Other attached files were stored when attached (app/api/attachments);
+      // they're cut to fit the model's window: a long one sends its start
+      // and the passages that matter for this question.
+      const loadedFiles = await loadChatFiles(body?.files, chatId ?? null);
+      if (typeof loadedFiles === "string") {
+        send({ type: "error", message: loadedFiles });
+        close();
+        return;
+      }
+      if (loadedFiles.some((f) => f.text.length > 4_000)) send({ type: "stage", stage: "reading_files" });
+      const files = await fitFiles(
+        loadedFiles,
+        attachmentBudgetChars((await contextLimitsFor(await getSettings())).windowTokens),
+        query
+      );
 
       // An attached image is described first, with the question in mind,
       // and travels as text from there (lib/rag/vision.ts): every answering
@@ -144,7 +184,7 @@ export async function POST(req: NextRequest) {
         attachment = { name: image.name, description };
       }
       // What the models get; the chat shows and stores the question alone.
-      const question = withAttachment(query, attachment);
+      const question = withFiles(withAttachment(query, attachment), files);
       const searchQuery = attachment ? `${query} ${attachment.description.slice(0, 400)}` : query;
 
       const db = getDb();
@@ -204,6 +244,20 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      // An answer to an approval card on the latest reply (Agent mode):
+      // recorded before the new turn, and an approved call is made first.
+      const approvalAnswer = mode === "agent" && chatId ? parseApprovalAnswer(body?.approval) : null;
+      let approvedCall: { name: string; arguments: Record<string, unknown> } | undefined;
+      if (approvalAnswer) {
+        const recorded = await recordApproval(activeChatId, approvalAnswer);
+        if ("error" in recorded) {
+          send({ type: "error", message: recorded.error });
+          close();
+          return;
+        }
+        approvedCall = recorded.call;
+      }
+
       await db.insert(chatMessagesTable).values({
         chatId: activeChatId,
         role: "user",
@@ -212,7 +266,9 @@ export async function POST(req: NextRequest) {
         editGroupId,
         documentScope,
         attachment,
+        files: files.length ? files : null,
       });
+      await linkAttachments(files, activeChatId);
       awaitingReply = true;
 
       // ---------------------------------------------------------------
@@ -223,8 +279,28 @@ export async function POST(req: NextRequest) {
         // Mutually exclusive; research wins if a client sends both.
         const deepResearch = body?.deepResearch === true;
         const deepThinking = body?.deepThinking === true && !deepResearch;
+        // One Langfuse trace per turn, grouped by chat (lib/tracing.ts). A
+        // no-op when tracing is off.
+        // The turn runs inside one span, so its trace id is known for the
+        // "Trace" link on the answer.
+        let turnTraceUrl: string | null = null;
+        // Started from the root context: Next.js wraps the request in a span
+        // of its own that isn't exported, and a trace whose root is missing
+        // shows as "not found" in Langfuse.
+        const traced = <T,>(name: string, run: () => Promise<T>): Promise<T> =>
+          tracingConfigured()
+            ? otelContext.with(ROOT_CONTEXT, () => startActiveObservation(name, async () => {
+              turnTraceUrl = traceUrl(getActiveTraceId() ?? "");
+              return run();
+            }))
+            : run();
+        const traceAttributes = {
+          traceName: deepResearch ? "agent: deep research" : deepThinking ? "agent: deep thinking" : "agent",
+          sessionId: activeChatId,
+          tags: [settings.localLlm ? "local" : "openrouter", settings.localLlm?.model ?? settings.openrouterModel],
+        };
         const { finalContent, steps, sources, webSources: foundWebSources, rerankMethod, llmCallCount: agentCalls, promptTokens, thinking, route } =
-          await runAgentLoop(
+          await traced(traceAttributes.traceName, () => propagateAttributes(traceAttributes, () => runAgentLoop(
           question,
           history,
           summary,
@@ -232,7 +308,7 @@ export async function POST(req: NextRequest) {
           settings,
           {
             onStage: (stage, detail) => send({ type: "stage", stage, detail }),
-            onStep: (step) => send({ type: "agent_step", step }),
+            onStep: (step, index) => send({ type: "agent_step", step, ...(index !== undefined && { index }) }),
             onToken: (content) => {
               partialAnswer += content;
               send({ type: "token", content });
@@ -246,8 +322,12 @@ export async function POST(req: NextRequest) {
             onReasoning: (text) => send({ type: "reasoning", text }),
           },
           timing,
-          { documentIds, abortSignal: req.signal, deepThinking, deepResearch, attachmentQuestion: attachment ? query : undefined }
-        );
+          { documentIds, abortSignal: req.signal, deepThinking, deepResearch, attachmentQuestion: attachment || files.length ? query : undefined,
+            timeZone: validTimeZone(body?.timeZone), approvedCall }
+        )));
+        // Set inside the span's callback, which TypeScript can't follow.
+        const traceLink = turnTraceUrl as string | null;
+        if (traceLink) send({ type: "trace", url: traceLink });
 
         const llmCallCount = agentCalls + compactionCalls;
         const durationMs = Date.now() - turnStartedAt;
@@ -288,7 +368,8 @@ export async function POST(req: NextRequest) {
             durationMs,
             promptTokens,
             editGroupId,
-            agentOptions: { deepThinking, deepResearch, thinking, ...(route && { route }) },
+            agentOptions: { deepThinking, deepResearch, thinking, ...(route && { route }), ...(traceLink && { traceUrl: traceLink }) },
+            energy: await turnEnergy(),
           })
           .returning();
         awaitingReply = false;
@@ -305,6 +386,7 @@ export async function POST(req: NextRequest) {
           type: "done",
           messageId: assistantMessage.id,
           followUps: settings.followUps && !!finalContent && !wasStopped,
+          energy: assistantMessage.energy ?? null,
         });
         return;
       }
@@ -476,6 +558,7 @@ export async function POST(req: NextRequest) {
           durationMs,
           promptTokens,
           editGroupId,
+          energy: await turnEnergy(),
         })
         .returning();
       awaitingReply = false;
@@ -492,6 +575,7 @@ export async function POST(req: NextRequest) {
         type: "done",
         messageId: assistantMessage.id,
         followUps: settings.followUps && !!answer && !req.signal.aborted,
+        energy: assistantMessage.energy ?? null,
       });
     } catch (err: any) {
       const stopped = req.signal.aborted;
@@ -514,7 +598,7 @@ export async function POST(req: NextRequest) {
     } finally {
       close();
     }
-  })();
+  });
 
   return new Response(stream, {
     headers: {

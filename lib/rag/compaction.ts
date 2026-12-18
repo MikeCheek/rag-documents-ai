@@ -1,4 +1,5 @@
 import { withAttachment } from "./vision";
+import { withFiles } from "./attachments";
 import { and, asc, eq, gt } from "drizzle-orm";
 import { stripThink } from "./think";
 import { getDb, chatsTable, chatMessagesTable } from "@/db";
@@ -110,7 +111,7 @@ async function runCompaction(chatId: string, options: CompactOptions): Promise<C
   const limits = await contextLimitsFor(settings);
 
   const messages = (await db
-    .select({ id: chatMessagesTable.id, role: chatMessagesTable.role, content: chatMessagesTable.content, attachment: chatMessagesTable.attachment })
+    .select({ id: chatMessagesTable.id, role: chatMessagesTable.role, content: chatMessagesTable.content, attachment: chatMessagesTable.attachment, files: chatMessagesTable.files })
     .from(chatMessagesTable)
     .where(
       and(
@@ -120,7 +121,7 @@ async function runCompaction(chatId: string, options: CompactOptions): Promise<C
       )
     )
     .orderBy(asc(chatMessagesTable.id))
-  ).map((m) => ({ ...m, content: withAttachment(m.content, m.attachment) }));
+  ).map((m) => ({ ...m, content: withFiles(withAttachment(m.content, m.attachment), m.files) }));
 
   const fits = conversationTokens(chat.summary, messages, options.pending) <= limits.budgetTokens;
   if (fits && !options.force) return none;

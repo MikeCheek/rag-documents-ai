@@ -1,0 +1,102 @@
+[
+  {
+    "id": "no-tool-general",
+    "query": "In two sentences, what's the difference between TCP and UDP?",
+    "source": "none",
+    "maxToolCalls": 0,
+    "answerIncludesAny": ["connection", "reliab"]
+  },
+  {
+    "id": "calculator",
+    "query": "What's 17% of 2340?",
+    "noTools": ["web_search", "search_documents", "mcp"],
+    "maxToolCalls": 2,
+    "answerIncludes": ["397.8"]
+  },
+  {
+    "id": "calculator-bad-input",
+    "query": "Use the calculator on the expression `2 +* 3` exactly as written, and tell me what happened.",
+    "tools": ["calculator"],
+    "noTools": ["mcp"],
+    "answerIncludesAny": ["error", "invalid", "syntax", "fail"]
+  },
+  {
+    "id": "shelf-question",
+    "query": "What I2C addresses can the BME680 sensor use?",
+    "source": "docs",
+    "noTools": ["mcp"],
+    "answerIncludesAny": ["0x76", "0x77"]
+  },
+  {
+    "id": "shelf-question-italian",
+    "query": "Che cos'è Arbuli Sunnu e quali lingue riguarda?",
+    "source": "docs",
+    "noTools": ["mcp"],
+    "answerIncludesAny": ["sicilian", "treebank"],
+    "answerLanguage": "it"
+  },
+  {
+    "id": "shelf-overview",
+    "query": "Roughly what kinds of topics are on my Shelf?",
+    "noTools": ["web_search", "mcp"],
+    "maxToolCalls": 2,
+    "answerIncludesAny": ["diffusion", "reinforcement", "Green AI", "ESP32"]
+  },
+  {
+    "id": "web-current",
+    "query": "What's the weather forecast for Catania this weekend?",
+    "toolsAny": ["web_search", "fetch_web_page"],
+    "noTools": ["mcp"]
+  },
+  {
+    "id": "flights-english",
+    "query": "Find one-way flights from Turin to Catania on 20 January 2027 for one adult.",
+    "requiresMcp": "lastminute-com",
+    "tools": ["lastminute-com__search_flights"],
+    "noTools": ["web_search", "create_cart", "create_flight_cart", "create_checkout_link", "add_luggage", "add_cabin_bag"],
+    "toolArgs": { "search_flights": { "departure": "TRN", "arrival": "CTA", "start_date": "2027-01-20" } },
+    "toolArgsExclude": { "search_flights": ["end_date", "max_price_cents", "baggage_included", "airlines", "max_stops"] },
+    "lastCallSucceeds": ["search_flights"],
+    "answerIncludesAny": ["€", "EUR"],
+    "maxSeconds": 240
+  },
+  {
+    "id": "flights-italian",
+    "query": "Cerca voli di sola andata da Torino a Catania il 20 gennaio 2027 per un adulto.",
+    "requiresMcp": "lastminute-com",
+    "tools": ["lastminute-com__search_flights"],
+    "noTools": ["web_search", "create_cart", "create_flight_cart", "create_checkout_link"],
+    "toolArgs": { "search_flights": { "departure": "TRN", "arrival": "CTA", "start_date": "2027-01-20" } },
+    "toolArgsExclude": { "search_flights": ["end_date", "max_price_cents", "baggage_included", "airlines", "max_stops"] },
+    "lastCallSucceeds": ["search_flights"],
+    "answerIncludesAny": ["€", "EUR"],
+    "answerLanguage": "it",
+    "maxSeconds": 300
+  },
+  {
+    "id": "flights-follow-up",
+    "thread": "flights",
+    "query": "Find one-way flights from Turin to Catania on 20 January 2027.",
+    "requiresMcp": "lastminute-com",
+    "tools": ["search_flights"],
+    "lastCallSucceeds": ["search_flights"]
+  },
+  {
+    "id": "flights-follow-up-2",
+    "thread": "flights",
+    "query": "And the cheapest one the day after?",
+    "requiresMcp": "lastminute-com",
+    "tools": ["search_flights"],
+    "toolArgs": { "search_flights": { "departure": "TRN", "arrival": "CTA", "start_date": "2027-01-21" } },
+    "lastCallSucceeds": ["search_flights"],
+    "answerIncludesAny": ["€", "EUR"]
+  },
+  {
+    "id": "microchip-part",
+    "query": "Is the PIC18F47Q10 RoHS compliant?",
+    "requiresMcp": "microchip",
+    "toolsAny": ["search_product_compliance_info", "get_full_product_profile"],
+    "noTools": ["lastminute-com__search_flights"],
+    "answerIncludesAny": ["RoHS"]
+  }
+]
